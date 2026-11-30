@@ -670,9 +670,8 @@ class MainActivity : AppCompatActivity() {
             mc.addView(r1); mc.addView(r2.apply { setPadding(0, px(6), 0, 0) }); mc.addView(res.apply { setPadding(0, px(10), 0, 0) })
             calStatus = note(""); mc.addView(calStatus); updateCalStatus()
             calStatus?.setOnClickListener { showCalData() }
-            mc.addView(smallButton("🧪 Uji gelombang (eksperimen)") { waveTest(res, btns) }.apply {
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8) }
-            })
+            // tombol "🧪 Uji gelombang" disembunyikan (cincin & gelang tidak mengirim gelombang PPG mentah); kode waveTest() tetap ada
+            if (false) mc.addView(smallButton("🧪 Uji gelombang (eksperimen)") { waveTest(res, btns) })
             mc.addView(note("Butuh 30–45 detik. Duduk diam, gelang pas di atas tulang pergelangan. Tensi & SpO₂ dari gelang hanya perkiraan, " +
                 "bukan pengganti tensimeter."))
         }
