@@ -914,7 +914,9 @@ class MainActivity : AppCompatActivity() {
                 append(" · rumus meleset rata² ±%.0f/%.0f mmHg".format(m.maeSys, m.maeDia))
                 append(" (tanpa rumus, cukup pakai rata-rata: ±%.0f)".format(m.maeMeanSys))
                 if (m.ringMae != null) append("\n💍 Cincin vs manset: meleset rata² ±%.0f mmHg (${m.ringN} data)".format(m.ringMae))
-                append(if (m.ok) "\n✅ Perkiraan dipakai (${if (m.hrHelps) "rumus detak" else "rata-rata manset"}): tensi perkiraan per jam muncul di detail Tensi (tanda ≈)."
+                val bf = BpCal.best(this@MainActivity)
+                if (bf != null && bf.helps) append("\n🧮 Rumus terbaik: ${bf.name} — meleset ±%.0f/%.0f (rata-rata saja ±%.0f)".format(bf.maeSys, bf.maeDia, bf.maeMean))
+                append(if (m.ok) "\n✅ Perkiraan dipakai (${bf?.name ?: "rata-rata manset"}): tensi perkiraan per jam muncul di detail Tensi (tanda ≈)."
                     else if (n >= BpCal.MIN_PAIRS) "\n⚠ Melesetnya masih > ${BpCal.MAX_MAE.toInt()} mmHg — tambah data di kondisi berbeda."
                     else "")
             }
@@ -931,8 +933,12 @@ class MainActivity : AppCompatActivity() {
             if (m != null) {
                 append("Rata-rata manset: %.0f/%.0f (rentang %d–%d / %d–%d)\n".format(m.sysMean, m.diaMean, m.sysLo, m.sysHi, m.diaLo, m.diaHi))
                 append("Detak saat kalibrasi: %.0f–%.0f bpm\n".format(m.hrMin, m.hrMax))
-                if (m.hrHelps) append("Rumus: SYS = %.0f %+.2f×detak, DIA = %.0f %+.2f×detak\n".format(m.sys.a, m.sys.b, m.dia.a, m.dia.b))
-                else append("Detak tidak membantu menebak tensi Om (rumus tidak lebih baik dari rata-rata), jadi perkiraan = rata-rata manset.\n")
+                val fits = BpCal.fits(this@MainActivity)
+                if (fits.isNotEmpty()) {
+                    append("\nRumus yang dicoba (meleset sistolik/diastolik):\n")
+                    for (f in fits) append("• ${f.name}: ±%.1f/%.1f%s\n".format(f.maeSys, f.maeDia, if (f === fits.first()) "  ← dipakai" else ""))
+                    if (fits.first().feats.isEmpty()) append("Belum ada masukan yang lebih baik dari rata-rata manset, jadi perkiraan = rata-rata.\n")
+                }
                 append("\n")
             }
             for (p in l.reversed()) append("${f.format(java.util.Date(p.ts))}  ${p.sys}/${p.dia}  ❤${p.hr ?: "-"}" +

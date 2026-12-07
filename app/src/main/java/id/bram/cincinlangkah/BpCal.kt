@@ -79,6 +79,9 @@ object BpCal {
                 m.sysMean, m.diaMean, m.hrMin, m.hrMax, m.sys.a, m.sys.b, m.dia.a, m.dia.b, m.maeSys, m.maeDia, m.maeMeanSys,
                 if (m.hrHelps) "pakai rumus detak" else "pakai rata-rata"))
         }
+        for (f in fits(ctx)) AppLog.d("🩺 rumus ${f.name}: ${f.n} data, meleset ±%.1f/%.1f (rata² saja ±%.1f)%s".format(
+            f.maeSys, f.maeDia, f.maeMean, if (f.helps) " ✔ membantu" else ""))
+        best(ctx)?.let { AppLog.d("🩺 dipakai: ${it.name}") }
     }
 
     fun removeLast(ctx: Context) { val l = pairs(ctx); if (l.isNotEmpty()) save(ctx, l.dropLast(1)) }
@@ -112,15 +115,123 @@ object BpCal {
             l.minOf { it.sys }, l.maxOf { it.sys }, l.minOf { it.dia }, l.maxOf { it.dia })
     }
 
-    /** perkiraan tensi per jam dari detak gelang (hanya kalau rumusnya layak) */
+    // ───────────── rumus banyak-masukan (tahap 1) ─────────────
+    // Masukan yang bisa dipakai: detak gelang, tensi cincin, jam (pola harian). Semua kombinasi dicoba,
+    // dinilai dengan leave-one-out; yang dipakai hanya kalau benar-benar lebih baik dari rata-rata manset.
+
+    enum class Feat(val label: String) { HR("detak"), RING("tensi cincin"), HOUR("jam") }
+
+    private fun hourOf(ts: Long): Double {
+        val t = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault())
+        return t.hour + t.minute / 60.0
+    }
+
+    /** baris masukan untuk satu target (sistolik/diastolik); null kalau masukannya tidak lengkap */
+    private fun row(feats: List<Feat>, hr: Double?, ring: Double?, hour: Double): DoubleArray? {
+        val r = ArrayList<Double>()
+        for (f in feats) when (f) {
+            Feat.HR -> r += hr ?: return null
+            Feat.RING -> r += ring ?: return null
+            Feat.HOUR -> { r += kotlin.math.sin(2 * Math.PI * hour / 24); r += kotlin.math.cos(2 * Math.PI * hour / 24) }
+        }
+        return r.toDoubleArray()
+    }
+
+    class Lin(val mean: DoubleArray, val sd: DoubleArray, val beta: DoubleArray, val y0: Double,
+              val lo: DoubleArray, val hi: DoubleArray) {
+        fun at(x: DoubleArray): Double {
+            var v = y0
+            for (j in x.indices) v += beta[j] * ((x[j].coerceIn(lo[j], hi[j]) - mean[j]) / sd[j])
+            return v
+        }
+    }
+
+    /** regresi ridge (masukan distandarkan) */
+    private fun ridge(xs: List<DoubleArray>, y: List<Double>, lambda: Double = 1.0): Lin {
+        val n = xs.size; val k = xs.firstOrNull()?.size ?: 0
+        val mean = DoubleArray(k) { j -> xs.sumOf { it[j] } / n }
+        val sd = DoubleArray(k) { j -> kotlin.math.sqrt(xs.sumOf { (it[j] - mean[j]).let { d -> d * d } } / n).coerceAtLeast(1e-6) }
+        val lo = DoubleArray(k) { j -> xs.minOf { it[j] } }; val hi = DoubleArray(k) { j -> xs.maxOf { it[j] } }
+        val ym = y.average()
+        if (k == 0) return Lin(mean, sd, DoubleArray(0), ym, lo, hi)
+        val z = xs.map { r -> DoubleArray(k) { j -> (r[j] - mean[j]) / sd[j] } }
+        val a = Array(k) { i -> DoubleArray(k) { j -> z.sumOf { it[i] * it[j] } + if (i == j) lambda * n else 0.0 } }
+        val b = DoubleArray(k) { i -> z.indices.sumOf { r -> z[r][i] * (y[r] - ym) } }
+        // eliminasi Gauss
+        for (c in 0 until k) {
+            val piv = (c until k).maxBy { abs(a[it][c]) }
+            val t = a[c]; a[c] = a[piv]; a[piv] = t; val tb = b[c]; b[c] = b[piv]; b[piv] = tb
+            for (r in c + 1 until k) { val f = a[r][c] / a[c][c]; for (j in c until k) a[r][j] -= f * a[c][j]; b[r] -= f * b[c] }
+        }
+        val beta = DoubleArray(k)
+        for (r in k - 1 downTo 0) { var v = b[r]; for (j in r + 1 until k) v -= a[r][j] * beta[j]; beta[r] = v / a[r][r] }
+        return Lin(mean, sd, beta, ym, lo, hi)
+    }
+
+    class Fit(val feats: List<Feat>, val n: Int, val sys: Lin, val dia: Lin, val maeSys: Double, val maeDia: Double,
+              val maeMean: Double, val sysLo: Int, val sysHi: Int, val diaLo: Int, val diaHi: Int) {
+        val name get() = if (feats.isEmpty()) "rata-rata manset" else feats.joinToString(" + ") { it.label }
+        val helps get() = feats.isNotEmpty() && maeSys < maeMean - 0.5
+        fun est(hr: Double?, ringS: Double?, ringD: Double?, hour: Double): kotlin.Pair<Int, Int>? {
+            val xs = row(feats, hr, ringS, hour) ?: return null
+            val xd = row(feats, hr, ringD, hour) ?: return null
+            return sys.at(xs).roundToInt().coerceIn(sysLo - 5, sysHi + 5) to dia.at(xd).roundToInt().coerceIn(diaLo - 5, diaHi + 5)
+        }
+    }
+
+    private val CANDIDATES = listOf(
+        emptyList(), listOf(Feat.HR), listOf(Feat.RING), listOf(Feat.HOUR),
+        listOf(Feat.HR, Feat.RING), listOf(Feat.HR, Feat.HOUR), listOf(Feat.RING, Feat.HOUR),
+        listOf(Feat.HR, Feat.RING, Feat.HOUR))
+
+    /** semua rumus yang bisa dibuat dari data sekarang, terbaik dulu */
+    fun fits(ctx: Context): List<Fit> {
+        val all = pairs(ctx)
+        val out = ArrayList<Fit>()
+        for (fs in CANDIDATES) {
+            val rows = all.mapNotNull { p ->
+                val h = hourOf(p.ts)
+                val xs = row(fs, p.hr?.toDouble(), p.ringSys?.toDouble(), h) ?: return@mapNotNull null
+                val xd = row(fs, p.hr?.toDouble(), p.ringDia?.toDouble(), h) ?: return@mapNotNull null
+                Triple(p, xs, xd)
+            }
+            val cols = rows.firstOrNull()?.second?.size ?: 0
+            if (rows.size < maxOf(MIN_PAIRS, 4 * (cols + 1))) continue
+            val ys = rows.map { it.first.sys.toDouble() }; val yd = rows.map { it.first.dia.toDouble() }
+            fun loo(xs: List<DoubleArray>, y: List<Double>) = y.indices.map { i ->
+                val m = ridge(xs.filterIndexed { j, _ -> j != i }, y.filterIndexed { j, _ -> j != i })
+                abs(m.at(xs[i]) - y[i])
+            }.average()
+            out += Fit(fs, rows.size, ridge(rows.map { it.second }, ys), ridge(rows.map { it.third }, yd),
+                loo(rows.map { it.second }, ys), loo(rows.map { it.third }, yd), looMean(ys),
+                rows.minOf { it.first.sys }, rows.maxOf { it.first.sys }, rows.minOf { it.first.dia }, rows.maxOf { it.first.dia })
+        }
+        // yang dipakai: masukan yang membantu, diurut dari meleset terkecil; rata-rata manset selalu jadi cadangan terakhir
+        val good = out.filter { it.helps }.sortedWith(compareBy({ it.maeSys }, { it.feats.size }))
+        return good + out.filter { it.feats.isEmpty() }
+    }
+
+    fun best(ctx: Context): Fit? = fits(ctx).firstOrNull()
+
+    /** perkiraan tensi per jam (hanya kalau kalibrasi layak); tiap jam memakai rumus terbaik yang masukannya tersedia */
     fun estimates(ctx: Context, from: Long, to: Long): List<Ycbt.Vital> {
         val m = model(ctx)?.takeIf { it.ok } ?: return emptyList()
-        val hr = Db.get(ctx).bandHr(from, to).filter { it.hr in 35..180 }
+        val fits = fits(ctx).ifEmpty { return emptyList() }
+        val db = Db.get(ctx)
         val z = ZoneId.systemDefault()
-        return hr.groupBy { Instant.ofEpochMilli(it.tsMs).atZone(z).withMinute(0).withSecond(0).withNano(0).toInstant().toEpochMilli() }
-            .map { (h, l) ->
-                val (s, d) = m.est(l.map { it.hr }.average())
-                Ycbt.Vital(h + 1_800_000L, "bpest", s, d)
-            }.sortedBy { it.tsMs }
+        fun hourKey(ts: Long) = Instant.ofEpochMilli(ts).atZone(z).withMinute(0).withSecond(0).withNano(0).toInstant().toEpochMilli()
+        val hr = db.bandHr(from, to).filter { it.hr in 35..180 }.groupBy { hourKey(it.tsMs) }.mapValues { e -> e.value.map { it.hr }.average() }
+        val ring = db.vitals("bp", from, to).filter { it.v1 in 70..230 }.groupBy { hourKey(it.tsMs) }
+            .mapValues { e -> e.value.map { it.v1 }.average() to e.value.map { it.v2 }.average() }
+        val hours = (hr.keys + ring.keys).toSortedSet()
+        return hours.mapNotNull { h ->
+            val mid = h + 1_800_000L
+            val r = ring[h]
+            for (f in fits) {
+                val e = f.est(hr[h], r?.first, r?.second, hourOf(mid)) ?: continue
+                return@mapNotNull Ycbt.Vital(mid, "bpest", e.first, e.second)
+            }
+            null
+        }
     }
 }
