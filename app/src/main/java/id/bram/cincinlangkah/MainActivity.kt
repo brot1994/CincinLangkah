@@ -256,8 +256,8 @@ class MainActivity : AppCompatActivity() {
         val bat = prefs.getInt("baterai", -1)
         if (bat >= 0) parts += "💍 $bat%"
         val bb = prefs.getInt("band_batt", -1)
-        if (bb >= 0 && Band.addr(this) != null) parts += "⌚ $bb%"
-        status.text = parts.joinToString("  ·  ")
+        if (bb >= 0 && Band.addr(this) != null) parts += "${BandIcon.TOKEN} $bb%"
+        BandIcon.set(status, parts.joinToString("  ·  "))
     }
 
     // ---------------- data ----------------
@@ -321,8 +321,8 @@ class MainActivity : AppCompatActivity() {
         setMetric(mKcal, day.kcal.roundToInt().toString(), "/$goalKcal kkal")
         setMetric(mSteps, fmtN(day.total), "/${fmtN(goal.toDouble())} langkah")
         val ringT = day.ring.sum(); val phoneT = day.phoneBest.sum()
-        statSrc.text = "%.2f km".format(Locale("id", "ID"), day.distKm) + (if (!RingBridge.hasRing(this) || ringT < 0.5) "" else "   ·   💍 ${fmtN(ringT)}") + "   ·   📱 ${fmtN(phoneT)}" +
-            (day.watch?.let { "   ·   ⌚ ${fmtN(it.sum())}" } ?: "") + (day.band?.let { "   ·   gelang ${fmtN(it.sum())}" } ?: "")
+        BandIcon.set(statSrc, "%.2f km".format(Locale("id", "ID"), day.distKm) + (if (!RingBridge.hasRing(this) || ringT < 0.5) "" else "   ·   💍 ${fmtN(ringT)}") + "   ·   📱 ${fmtN(phoneT)}" +
+            (day.watch?.let { "   ·   ⌚ ${fmtN(it.sum())}" } ?: "") + (day.band?.let { "   ·   ${BandIcon.TOKEN} ${fmtN(it.sum())}" } ?: ""))
 
         val isToday = day.date == LocalDate.now()
         hourBars.ring = day.ring; hourBars.phone = day.phoneBest; hourBars.watch = day.watch; hourBars.band = day.band
@@ -495,7 +495,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderTable(day: Report.Day) {
         table.removeAllViews()
-        table.addView(row("Jam", "💍", "kum", "📱", "HC", "⌚", "Gel", "Gab.", header = true, shade = false, hi = false))
+        table.addView(row("Jam", "💍", "kum", "📱", "HC", "⌚", BandIcon.TOKEN, "Gab.", header = true, shade = false, hi = false))
         val now = java.time.LocalDateTime.now()
         for (h in 0 until 24) {
             if (day.date == now.toLocalDate() && h > now.hour) break
@@ -529,8 +529,8 @@ class MainActivity : AppCompatActivity() {
         val weights = floatArrayOf(0.85f, 1f, 1f, 1f, 1f, 1f, 1f, 1.15f)
         cols.forEachIndexed { i, t ->
             ll.addView(TextView(this).apply {
-                text = t
                 textSize = if (header) 11.5f else 12.5f
+                BandIcon.set(this, t)
                 setTextColor(if (i == 0 && !header) pal.muted else pal.fg)
                 typeface = if (header) Typeface.DEFAULT_BOLD else Typeface.MONOSPACE
                 gravity = if (i == 0) Gravity.START else Gravity.END
@@ -645,7 +645,7 @@ class MainActivity : AppCompatActivity() {
         // ===== UKUR SEKARANG (gelang) =====
         if (Band.addr(this) != null) {
             val mc = card(root, tint = pal.heart)
-            mc.addView(title("📏 Ukur sekarang (gelang)"))
+            mc.addView(title("${BandIcon.TOKEN} Ukur sekarang (gelang)"))
             val res = TextView(this).apply { textSize = 18f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; text = "Pilih yang mau diukur" }
             val r1 = row(); val r2 = row()
             val kinds = listOf(Band.Kind.HR to "❤ Detak", Band.Kind.SPO2 to "🫁 SpO₂", Band.Kind.BP to "🩺 Kalibrasi tensi", Band.Kind.HRV to "💓 HRV")
@@ -683,7 +683,7 @@ class MainActivity : AppCompatActivity() {
         c2.addView(title("Langkah per jam"))
         hourBars = HourBarsView(this, pal)
         c2.addView(hourBars)
-        c2.addView(legend(src(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "Fitbit", pal.band to "Gelang"))))
+        c2.addView(legend(src(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "Fitbit", pal.band to "${BandIcon.TOKEN} Gelang"))))
         c2.addView(note("Total langkah = gabungan: tiap jam diambil yang lebih besar, karena masing-masing bisa terlewat " +
             "(HP ditinggal di meja, atau tangan diam saat jalan)."))
 
@@ -737,7 +737,7 @@ class MainActivity : AppCompatActivity() {
         table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         c6.addView(table)
         c6.addView(note("💍 = cincin (bucket 30 menit) · kum = penghitung kumulatif cincin · 📱 = step counter HP " +
-            "(dicatat aplikasi ini tiap ±15 menit) · HC = langkah HP dari Health Connect · ⌚ = jam (Huawei via Health Sync, Fitbit) · Gel = gelang · " +
+            "(dicatat aplikasi ini tiap ±15 menit) · HC = langkah HP dari Health Connect · ⌚ = jam (Huawei via Health Sync, Fitbit) · ${BandIcon.TOKEN} = gelang · " +
             "Gab. = dipakai di dashboard, tiap jam diambil yang terbesar (ᴴ = HP, ᴶ = jam, ᴳ = gelang). " +
             "Baris kuning = cincin dan HP beda jauh."))
         root.addView(tableBox)
@@ -897,7 +897,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun title(t: String) = TextView(this).apply {
-        text = t; textSize = 15f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, px(6))
+        textSize = 15f; BandIcon.set(this, t); setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, px(6))
     }
 
     private fun big(parent: LinearLayout) = TextView(this).apply {
@@ -976,7 +976,7 @@ class MainActivity : AppCompatActivity() {
         val hasBand = Band.addr(this) != null
         val opts = ArrayList<Pair<String, Boolean>>()
         if (hasRing) opts += "💍 Cincin" to true
-        if (hasBand) opts += "⌚ Gelang" to false
+        if (hasBand) opts += "📿 Gelang" to false
         if (opts.isEmpty()) { toast("Belum ada cincin / gelang"); return }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("🧪 Uji gelombang PPG")
@@ -1038,7 +1038,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun note(t: String) = TextView(this).apply {
-        text = t; textSize = 11.5f; setTextColor(pal.muted); setPadding(0, px(6), 0, 0)
+        textSize = 11.5f; BandIcon.set(this, t); setTextColor(pal.muted); setPadding(0, px(6), 0, 0)
     }
 
     private fun stat(parent: LinearLayout) = TextView(this).apply {
@@ -1052,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
     private fun legend(items: List<Pair<Int, String>>) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, 0)
         for ((col, t) in items) addView(TextView(this@MainActivity).apply {
-            text = "●  $t"; textSize = 12f; setTextColor(col); setPadding(0, 0, px(16), 0)
+            textSize = 12f; BandIcon.set(this, "●  $t"); setTextColor(col); setPadding(0, 0, px(16), 0)
         })
     }
 
