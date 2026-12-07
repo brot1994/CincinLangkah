@@ -20,7 +20,8 @@ import android.widget.TextView
  * Di teks ditulis sebagai [TOKEN], lalu diganti gambar oleh [apply].
  */
 object BandIcon {
-    const val TOKEN = ""
+    const val TOKEN = "\uE0B1"      // gelang Lige
+    const val FITBIT = "\uE0B2"     // Fitbit / jam lewat Health Connect
 
     class D(private val sz: Int, private val fitbit: Boolean = false) : Drawable() {
         private val strap = Paint(Paint.ANTI_ALIAS_FLAG)
