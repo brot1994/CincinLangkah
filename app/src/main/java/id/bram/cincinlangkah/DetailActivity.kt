@@ -216,16 +216,16 @@ class DetailActivity : AppCompatActivity() {
                     ring = r.ring; phone = r.phoneBest; watch = r.watch; band = r.band
                     nowHour = if (date == LocalDate.now()) java.time.LocalTime.now().hour else -1
                 })
-                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "Fitbit", pal.band to "Gelang")
+                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "${BandIcon.FITBIT} Fitbit", pal.band to "${BandIcon.TOKEN} Gelang")
                     .filter { RingBridge.hasRing(this@DetailActivity) || it.second != "Cincin" }))
                 for (h in 23 downTo 0) if (r.fused[h] >= 0.5) listRow("%02d:00".format(h), fmtN(r.fused[h]) + " langkah", null)
             }
             Metric.SLEEP -> {
                 val asleep = d.sleep.filter { it.stage in 1..3 }.sumOf { it.durSec } / 60.0
                 big.text = fmt(asleep.takeIf { it > 0 })
-                sub.text = if (d.sleep.isEmpty()) "belum ada data tidur"
-                    else "${tf.format(Date(d.sleep.first().startMs))} – ${tf.format(Date(d.sleep.maxOf { it.startMs + it.durSec * 1000L }))}" +
-                        "  ·  " + (if (d.sleepFromWatch) "dari ${WatchData.sleepSrc(date)} ⌚" else "dari cincin 💍")
+                if (d.sleep.isEmpty()) sub.text = "belum ada data tidur" else BandIcon.set(sub,
+                    "${tf.format(Date(d.sleep.first().startMs))} – ${tf.format(Date(d.sleep.maxOf { it.startMs + it.durSec * 1000L }))}" +
+                        "  ·  " + (if (d.sleepFromWatch) "dari ${WatchData.sleepSrc(date)} ${BandIcon.forSrc(WatchData.sleepSrc(date))}" else "dari cincin 💍"))
                 chartBox.addView(SleepView(this, pal).apply { segs = d.sleep })
                 if (d.sleep.isNotEmpty()) chartBox.addView(TextView(this).apply {
                     text = colorDots("● Nyenyak   ● Ringan   ● REM   ● Terjaga", (1..4).map { pal.stage(it) })
@@ -240,7 +240,7 @@ class DetailActivity : AppCompatActivity() {
                 sub.text = if (all.isEmpty()) "belum ada data" else
                     "rata² · ${all.minOf { it.hr }}–${all.maxOf { it.hr }} · terakhir ${all.last().hr} (${tf.format(Date(all.last().tsMs))})"
                 chartBox.addView(HeartView(this, pal).apply { pts = d.heartRing; watch = d.heartWatch; band = d.heartBand; dayStart = ds; hOverride = 160f })
-                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.band to "Gelang", pal.heart to "Fitbit")
+                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.band to "${BandIcon.TOKEN} Gelang", pal.heart to "${BandIcon.FITBIT} Fitbit")
                     .filter { RingBridge.hasRing(this@DetailActivity) || it.second != "Cincin" }))
             }
             Metric.EXERCISE -> {
@@ -435,7 +435,7 @@ class DetailActivity : AppCompatActivity() {
     private fun legendRow(items: List<Pair<Int, String>>) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(0, px(6), 0, 0)
         for ((c, t) in items) addView(TextView(this@DetailActivity).apply {
-            text = "●  $t"; textSize = 12f; setTextColor(c); setPadding(0, 0, px(16), 0)
+            textSize = 12f; BandIcon.set(this, "●  $t"); setTextColor(c); setPadding(0, 0, px(16), 0)
         })
     }
 
@@ -447,7 +447,7 @@ class DetailActivity : AppCompatActivity() {
             if (onClick != null) setOnClickListener { onClick() }
         }
         row.addView(TextView(this).apply {
-            text = left; textSize = 14f; setTextColor(dot ?: pal.fg)
+            textSize = 14f; BandIcon.set(this, left); setTextColor(dot ?: pal.fg)
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         })
         row.addView(TextView(this).apply { text = right + if (onClick != null) "  ›" else ""; textSize = 14f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD })

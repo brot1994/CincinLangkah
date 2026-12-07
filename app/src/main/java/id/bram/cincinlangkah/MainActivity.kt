@@ -322,7 +322,7 @@ class MainActivity : AppCompatActivity() {
         setMetric(mSteps, fmtN(day.total), "/${fmtN(goal.toDouble())} langkah")
         val ringT = day.ring.sum(); val phoneT = day.phoneBest.sum()
         BandIcon.set(statSrc, "%.2f km".format(Locale("id", "ID"), day.distKm) + (if (!RingBridge.hasRing(this) || ringT < 0.5) "" else "   ·   💍 ${fmtN(ringT)}") + "   ·   📱 ${fmtN(phoneT)}" +
-            (day.watch?.let { "   ·   ⌚ ${fmtN(it.sum())}" } ?: "") + (day.band?.let { "   ·   ${BandIcon.TOKEN} ${fmtN(it.sum())}" } ?: ""))
+            (day.watch?.let { "   ·   ${BandIcon.FITBIT} ${fmtN(it.sum())}" } ?: "") + (day.band?.let { "   ·   ${BandIcon.TOKEN} ${fmtN(it.sum())}" } ?: ""))
 
         val isToday = day.date == LocalDate.now()
         hourBars.ring = day.ring; hourBars.phone = day.phoneBest; hourBars.watch = day.watch; hourBars.band = day.band
@@ -337,12 +337,12 @@ class MainActivity : AppCompatActivity() {
         val tot = asleep(segs)
         fun stageMin(st: Int) = segs.filter { it.stage == st }.sumOf { it.durSec } / 60
         val sSrc = if (useWatch) WatchData.sleepSrc(day.date) else "cincin"
-        sleepBig.text = if (tot > 0) "${tot / 60} j ${tot % 60} m" + (if (useWatch) "  ⌚" else "  💍") else "–"
+        BandIcon.set(sleepBig, if (tot > 0) "${tot / 60} j ${tot % 60} m" + (if (useWatch) "  " + BandIcon.forSrc(sSrc) else "  💍") else "–")
         sleepView.segs = segs; sleepView.invalidate()
         miniSleep.segs = segs; miniSleep.invalidate()
         tSleep.value.text = if (tot > 0) "${tot / 60}j ${tot % 60}m" else "–"
-        tSleep.sub.text = if (tot > 0) "nyenyak ${hm(stageMin(1))} · REM ${hm(stageMin(3))}" + (if (useWatch) " ⌚" else " 💍")
-            else "belum ada data"
+        BandIcon.set(tSleep.sub, if (tot > 0) "nyenyak ${hm(stageMin(1))} · REM ${hm(stageMin(3))}" + (if (useWatch) " " + BandIcon.forSrc(sSrc) else " 💍")
+            else "belum ada data")
         sleepLegend.text = if (segs.isEmpty()) ""
         else colorDots("● Nyenyak ${hm(stageMin(1))}   ● Ringan ${hm(stageMin(2))}   ● REM ${hm(stageMin(3))}   ● Terjaga ${hm(stageMin(4))}" +
             "\nSumber: " + sSrc +
@@ -416,8 +416,7 @@ class MainActivity : AppCompatActivity() {
             val hr = (day.heart + (lastWatch?.heart ?: emptyList())).filter { it.tsMs in w.start..w.end }.map { it.hr }
             val kcal = Exercise.met(w.type ?: "") * prefs.getInt("berat", 70) * mins / 60.0
             exBox.addView(TextView(this).apply {
-                text = "${w.type?.let { Exercise.emoji(it) } ?: "🏅"}  ${w.label}  ⌚"
-                textSize = 17f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, px(4), 0, 0)
+                textSize = 17f; BandIcon.set(this, "${w.type?.let { Exercise.emoji(it) } ?: "🏅"}  ${w.label}  ${BandIcon.FITBIT}") setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, px(4), 0, 0)
             })
             exBox.addView(TextView(this).apply {
                 text = buildString {
@@ -495,7 +494,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderTable(day: Report.Day) {
         table.removeAllViews()
-        table.addView(row("Jam", "💍", "kum", "📱", "HC", "⌚", BandIcon.TOKEN, "Gab.", header = true, shade = false, hi = false))
+        table.addView(row("Jam", "💍", "kum", "📱", "HC", BandIcon.FITBIT, BandIcon.TOKEN, "Gab.", header = true, shade = false, hi = false))
         val now = java.time.LocalDateTime.now()
         for (h in 0 until 24) {
             if (day.date == now.toLocalDate() && h > now.hour) break
@@ -683,7 +682,7 @@ class MainActivity : AppCompatActivity() {
         c2.addView(title("Langkah per jam"))
         hourBars = HourBarsView(this, pal)
         c2.addView(hourBars)
-        c2.addView(legend(src(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "Fitbit", pal.band to "${BandIcon.TOKEN} Gelang"))))
+        c2.addView(legend(src(listOf(pal.ring to "Cincin", pal.phone to "HP", pal.awake to "${BandIcon.FITBIT} Fitbit", pal.band to "${BandIcon.TOKEN} Gelang"))))
         c2.addView(note("Total langkah = gabungan: tiap jam diambil yang lebih besar, karena masing-masing bisa terlewat " +
             "(HP ditinggal di meja, atau tangan diam saat jalan)."))
 
@@ -709,7 +708,7 @@ class MainActivity : AppCompatActivity() {
         heartBig = big(c4)
         heartView = HeartView(this, pal)
         c4.addView(heartView)
-        c4.addView(legend(src(listOf(pal.ring to "Cincin (titik)", pal.band to "Gelang", pal.heart to "Fitbit"))))
+        c4.addView(legend(src(listOf(pal.ring to "Cincin (titik)", pal.band to "${BandIcon.TOKEN} Gelang", pal.heart to "${BandIcon.FITBIT} Fitbit"))))
 
         val c5 = card(root)
         cardWeek = c5
@@ -737,7 +736,7 @@ class MainActivity : AppCompatActivity() {
         table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         c6.addView(table)
         c6.addView(note("💍 = cincin (bucket 30 menit) · kum = penghitung kumulatif cincin · 📱 = step counter HP " +
-            "(dicatat aplikasi ini tiap ±15 menit) · HC = langkah HP dari Health Connect · ⌚ = jam (Huawei via Health Sync, Fitbit) · ${BandIcon.TOKEN} = gelang · " +
+            "(dicatat aplikasi ini tiap ±15 menit) · HC = langkah HP dari Health Connect · ${BandIcon.FITBIT} = jam (Fitbit, Huawei via Health Sync) · ${BandIcon.TOKEN} = gelang · " +
             "Gab. = dipakai di dashboard, tiap jam diambil yang terbesar (ᴴ = HP, ᴶ = jam, ᴳ = gelang). " +
             "Baris kuning = cincin dan HP beda jauh."))
         root.addView(tableBox)

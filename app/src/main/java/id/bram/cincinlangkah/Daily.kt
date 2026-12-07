@@ -85,7 +85,7 @@ object Daily {
         val autos = withContext(Dispatchers.IO) { Db.get(ctx).exercises(from, to) }
             .filter { e -> wSess.none { it.start < e.end && it.end > e.start } }
         val sess = (autos.map { Triple(it.start, it.end, "${Exercise.emoji(it.type)} ${Exercise.label(it.type)}") } +
-            wSess.map { Triple(it.start, it.end, "${it.type?.let { t -> Exercise.emoji(t) } ?: "🏅"} ${it.label} ⌚") })
+            wSess.map { Triple(it.start, it.end, "${it.type?.let { t -> Exercise.emoji(t) } ?: "🏅"} ${it.label} ${BandIcon.FITBIT}") })
             .sortedBy { it.first }
         return DayDetail(rep, rep.heart, wHr, rep.heartBand, Ycbt.withGaps(if (useW) wSleep else rep.sleep), useW, vit, sess)
     }
