@@ -416,7 +416,7 @@ class MainActivity : AppCompatActivity() {
             val hr = (day.heart + (lastWatch?.heart ?: emptyList())).filter { it.tsMs in w.start..w.end }.map { it.hr }
             val kcal = Exercise.met(w.type ?: "") * prefs.getInt("berat", 70) * mins / 60.0
             exBox.addView(TextView(this).apply {
-                textSize = 17f; BandIcon.set(this, "${w.type?.let { Exercise.emoji(it) } ?: "🏅"}  ${w.label}  ${BandIcon.FITBIT}") setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, px(4), 0, 0)
+                textSize = 17f; BandIcon.set(this, "${w.type?.let { Exercise.emoji(it) } ?: "🏅"}  ${w.label}  ${BandIcon.FITBIT}"); setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, px(4), 0, 0)
             })
             exBox.addView(TextView(this).apply {
                 text = buildString {
