@@ -153,8 +153,24 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    /** selama layar terbuka & melihat hari ini: muat ulang tiap 5 menit supaya data Fitbit/Health Connect terbaru ikut tampil */
+    private val autoRefresh = android.os.Handler(android.os.Looper.getMainLooper())
+    private val autoTick = object : Runnable {
+        override fun run() {
+            if (::status.isInitialized && date == LocalDate.now()) refresh()
+            autoRefresh.postDelayed(this, 5 * 60_000L)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        autoRefresh.removeCallbacks(autoTick)
+    }
+
     override fun onResume() {
         super.onResume()
+        autoRefresh.removeCallbacks(autoTick)
+        autoRefresh.postDelayed(autoTick, 5 * 60_000L)
         val today = LocalDate.now()
         if (openedOn != today) {
             if (date == openedOn) date = today   // tadinya melihat "hari ini" → tetap hari ini
