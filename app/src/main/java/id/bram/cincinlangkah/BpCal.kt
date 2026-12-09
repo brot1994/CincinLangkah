@@ -17,13 +17,15 @@ object BpCal {
     const val MIN_PAIRS = 10
     const val MAX_MAE = 10.0     // rumus dianggap layak kalau rata-rata meleset sistolik ≤ 10 mmHg
 
-    class Pair(val ts: Long, val sys: Int, val dia: Int, val hr: Int?, val rmssd: Int?, val ringSys: Int?, val ringDia: Int?) {
+    class Pair(val ts: Long, val sys: Int, val dia: Int, val hr: Int?, val rmssd: Int?, val ringSys: Int?, val ringDia: Int?,
+               val hrSrc: String? = null) {
         fun json() = JSONObject().put("t", ts).put("s", sys).put("d", dia).put("h", hr ?: -1).put("r", rmssd ?: -1)
-            .put("rs", ringSys ?: -1).put("rd", ringDia ?: -1)
+            .put("rs", ringSys ?: -1).put("rd", ringDia ?: -1).apply { if (hrSrc != null) put("hs", hrSrc) }
         companion object {
             fun of(j: JSONObject) = Pair(j.getLong("t"), j.getInt("s"), j.getInt("d"),
                 j.optInt("h", -1).takeIf { it > 0 }, j.optInt("r", -1).takeIf { it > 0 },
-                j.optInt("rs", -1).takeIf { it > 0 }, j.optInt("rd", -1).takeIf { it > 0 })
+                j.optInt("rs", -1).takeIf { it > 0 }, j.optInt("rd", -1).takeIf { it > 0 },
+                j.optString("hs", "").takeIf { it.isNotEmpty() })
         }
     }
 
@@ -56,13 +58,13 @@ object BpCal {
     }
 
     /** Simpan hasil manset (+ data gelang & cincin terdekat). Hasil manset juga masuk ke data tensi. */
-    fun add(ctx: Context, sys: Int, dia: Int, hr: Int?, rmssd: Int?) {
+    fun add(ctx: Context, sys: Int, dia: Int, hr: Int?, rmssd: Int?, hrSrc: String? = if (hr != null) "gelang" else null) {
         val now = System.currentTimeMillis()
         val db = Db.get(ctx)
         // tensi cincin terdekat (±90 menit)
         val ring = db.vitals("bp", now - 90 * 60_000L, now + 60_000L).filter { it.v1 in 70..230 }
             .minByOrNull { abs(it.tsMs - now) }
-        save(ctx, pairs(ctx) + Pair(now, sys, dia, hr, rmssd, ring?.v1, ring?.v2))
+        save(ctx, pairs(ctx) + Pair(now, sys, dia, hr, rmssd, ring?.v1, ring?.v2, hrSrc))
         db.putVitals(listOf(Ycbt.Vital(now, "bpcuff", sys, dia)))
         logAll(ctx)
     }
@@ -72,7 +74,7 @@ object BpCal {
         val l = pairs(ctx); if (l.isEmpty()) return
         val f = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
         AppLog.d("🩺 Data kalibrasi tensi (${l.size}):")
-        for (p in l) AppLog.d("🩺 ${f.format(java.util.Date(p.ts))} manset ${p.sys}/${p.dia} ❤${p.hr ?: "-"} hrv ${p.rmssd ?: "-"}" +
+        for (p in l) AppLog.d("🩺 ${f.format(java.util.Date(p.ts))} manset ${p.sys}/${p.dia} ❤${p.hr ?: "-"}${if (p.hrSrc == "fitbit") "(Fitbit)" else ""} hrv ${p.rmssd ?: "-"}" +
             (p.ringSys?.let { " 💍$it/${p.ringDia}" } ?: ""))
         model(ctx)?.let { m ->
             AppLog.d("🩺 rata² %.0f/%.0f, detak %.0f–%.0f, rumus SYS=%.1f%+.2f×detak DIA=%.1f%+.2f×detak, meleset ±%.1f/%.1f (rata² saja ±%.1f), %s".format(
@@ -82,6 +84,24 @@ object BpCal {
         for (f in fits(ctx)) AppLog.d("🩺 rumus ${f.name}: ${f.n} data, meleset ±%.1f/%.1f (rata² saja ±%.1f)%s".format(
             f.maeSys, f.maeDia, f.maeMean, if (f.helps) " ✔ membantu" else ""))
         best(ctx)?.let { AppLog.d("🩺 dipakai: ${it.name}") }
+    }
+
+    /** detak Fitbit (Health Connect) rata-rata di sekitar waktu [ts]: −5 … +2 menit; null kalau < 3 titik */
+    suspend fun fitbitHr(ctx: Context, ts: Long): Int? = try {
+        WatchData.heart(ctx, ts - 5 * 60_000L, ts + 2 * 60_000L).map { it.hr }.takeIf { it.size >= 3 }?.average()?.roundToInt()
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** data kalibrasi tanpa detak (gelang tidak terbaca) diisi dari detak Fitbit begitu datanya sudah masuk Health Connect */
+    suspend fun fillFromWatch(ctx: Context): Int {
+        val l = pairs(ctx)
+        val now = System.currentTimeMillis()
+        var n = 0
+        val out = l.map { p ->
+            if (p.hr != null || now - p.ts > 2 * 86_400_000L) p
+            else fitbitHr(ctx, p.ts)?.let { h -> n++; Pair(p.ts, p.sys, p.dia, h, p.rmssd, p.ringSys, p.ringDia, "fitbit") } ?: p
+        }
+        if (n > 0) { save(ctx, out); AppLog.d("🩺 $n data kalibrasi dilengkapi detak Fitbit") }
+        return n
     }
 
     fun removeLast(ctx: Context) { val l = pairs(ctx); if (l.isNotEmpty()) save(ctx, l.dropLast(1)) }

@@ -5,6 +5,7 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -27,6 +28,22 @@ object WatchData {
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
     )
 
+    /** izin HRV terpisah: tambahan, tidak wajib (supaya izin lama tetap dianggap lengkap) */
+    val HRV_PERM = HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
+
+    suspend fun hrvGranted(ctx: Context): Boolean = HcSteps.available(ctx) &&
+        HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions().contains(HRV_PERM)
+
+    /** HRV (RMSSD, ms) dari Fitbit/jam di Health Connect — biasanya diukur saat tidur */
+    suspend fun hrv(ctx: Context, from: Long, to: Long): List<Ycbt.Vital> {
+        if (!hrvGranted(ctx)) return emptyList()
+        val c = HealthConnectClient.getOrCreate(ctx)
+        return readAll(c, HeartRateVariabilityRmssdRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
+            .filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
+            .map { Ycbt.Vital(it.time.toEpochMilli(), "hrv", it.heartRateVariabilityMillis.toInt()) }
+            .filter { it.v1 in 5..300 }.sortedBy { it.tsMs }
+    }
+
     class Session(val start: Long, val end: Long, val type: String?, val label: String, val src: String)
 
     class Day(
@@ -34,6 +51,7 @@ object WatchData {
         val sleep: List<Ycbt.SleepSeg>,
         val spo2: List<Ycbt.Vital>,
         val sessions: List<Session>,
+        val hrv: List<Ycbt.Vital> = emptyList(),
     )
 
     private val lastLog = HashMap<LocalDate, String>()
@@ -171,11 +189,12 @@ object WatchData {
         val sleep = sleep(ctx, date)
         val spo2 = spo2(ctx, from, to)
         val sess = sessions(ctx, from, to)
+        val hrv = try { hrv(ctx, from, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
 
         val msg = "⌚ Health Connect $date: HR ${heart.size} titik, tidur ${sleep.sumOf { it.durSec } / 60} mnt, " +
-            "SpO2 ${spo2.size}, olahraga ${sess.size}" +
+            "SpO2 ${spo2.size}, HRV ${hrv.size}, olahraga ${sess.size}" +
             if (sess.isNotEmpty()) " (" + sess.joinToString { "${it.label}/${it.src.substringAfterLast('.')}" } + ")" else ""
         if (lastLog[date] != msg) { lastLog[date] = msg; AppLog.d(msg) }
-        return Day(heart, sleep, spo2, sess)
+        return Day(heart, sleep, spo2, sess, hrv)
     }
 }

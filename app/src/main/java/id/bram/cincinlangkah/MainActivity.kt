@@ -238,7 +238,7 @@ class MainActivity : AppCompatActivity() {
     private fun doHc() {
         if (!HcSteps.available(this)) { toast("Health Connect tidak tersedia di HP ini"); return }
         lifecycleScope.launch {
-            if (HcSteps.granted(this@MainActivity)) { hcCache.clear(); refresh() } else hcPerms.launch(HcSteps.REQUEST)
+            if (HcSteps.granted(this@MainActivity) && WatchData.hrvGranted(this@MainActivity)) { hcCache.clear(); refresh() } else hcPerms.launch(HcSteps.REQUEST)
         }
     }
 
@@ -297,13 +297,16 @@ class MainActivity : AppCompatActivity() {
             val hc = hcFor(d)
             hcBtn.visibility = if (hc == null && HcSteps.available(this@MainActivity)) View.VISIBLE else View.GONE
             // Izin baca di latar (untuk deteksi olahraga saat aplikasi tertutup), minta sekali
-            if (hc != null && !prefs.getBoolean("hc_watch_asked", false)) {
-                prefs.edit().putBoolean("hc_watch_asked", true).apply()
+            if (hc != null && !prefs.getBoolean("hc_hrv_asked", false)) {
+                prefs.edit().putBoolean("hc_watch_asked", true).putBoolean("hc_hrv_asked", true).apply()
                 try {
-                    if (!HcSteps.grantedBackground(this@MainActivity) || !WatchData.granted(this@MainActivity))
+                    if (!HcSteps.grantedBackground(this@MainActivity) || !WatchData.granted(this@MainActivity) ||
+                        !WatchData.hrvGranted(this@MainActivity))
                         hcPerms.launch(HcSteps.REQUEST)
                 } catch (_: Exception) {}
             }
+            try { if (BpCal.fillFromWatch(this@MainActivity) > 0) updateCalStatus() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             val watch = try { WatchData.load(this@MainActivity, d) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.d("Data jam error: ${e.message}"); null }
@@ -373,8 +376,10 @@ class MainActivity : AppCompatActivity() {
         heartView.dayStart = Report.dayStart(day.date); heartView.invalidate()
         miniHeart.pts = day.heart; miniHeart.watch = wHr; miniHeart.band = day.heartBand
         miniHeart.dayStart = Report.dayStart(day.date); miniHeart.invalidate()
-        tHeart.value.text = if (hr.isEmpty()) "–" else "${hr.last().hr} bpm"
-        tHeart.sub.text = if (hr.isEmpty()) "belum ada data" else "${hr.minOf { it.hr }}–${hr.maxOf { it.hr }} hari ini"
+        // kotak detak: Fitbit diutamakan; gelang/cincin hanya kalau Fitbit belum ada data hari ini
+        val hrTile = if (wHr.isNotEmpty()) wHr.sortedBy { it.tsMs } else hr
+        BandIcon.set(tHeart.value, if (hrTile.isEmpty()) "–" else "${hrTile.last().hr} bpm" + (if (wHr.isNotEmpty()) " ${BandIcon.FITBIT}" else ""))
+        tHeart.sub.text = if (hrTile.isEmpty()) "belum ada data" else "${hrTile.minOf { it.hr }}–${hrTile.maxOf { it.hr }} hari ini"
 
         week.days = wk; week.goal = goal; week.selected = day.date; week.invalidate()
         miniWeek.days = wk; miniWeek.goal = goal; miniWeek.selected = day.date; miniWeek.invalidate()
@@ -395,10 +400,10 @@ class MainActivity : AppCompatActivity() {
             }
             t.spark.dayStart = ds; t.spark.invalidate()
         }
-        fill(tSpo2, (day.spo2 + (watch?.spo2 ?: emptyList())).sortedBy { it.tsMs }, "%")
+        fill(tSpo2, (watch?.spo2?.takeIf { it.isNotEmpty() } ?: day.spo2).sortedBy { it.tsMs }, "%")
         if (BuildConfig.BAND_ONLY) fill(tBp, Db.get(this).vitals("stress", ds, ds + 86_400_000L), "")
         else fill(tBp, day.bp, "", two = true)
-        fill(tHrv, day.hrv, "")
+        fill(tHrv, (watch?.hrv?.takeIf { it.isNotEmpty() } ?: day.hrv).sortedBy { it.tsMs }, "")
         if (BuildConfig.BAND_ONLY) fill(tResp, (day.bp + Db.get(this).vitals("bpcuff", ds, ds + 86_400_000L) +
             BpCal.estimates(this, ds, ds + 86_400_000L)).sortedBy { it.tsMs }, "", two = true) else fill(tResp, day.resp, "")
 
@@ -957,7 +962,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 append("\n")
             }
-            for (p in l.reversed()) append("${f.format(java.util.Date(p.ts))}  ${p.sys}/${p.dia}  ❤${p.hr ?: "-"}" +
+            for (p in l.reversed()) append("${f.format(java.util.Date(p.ts))}  ${p.sys}/${p.dia}  ❤${p.hr ?: "-"}${if (p.hrSrc == "fitbit") " (Fitbit)" else ""}" +
                 (p.ringSys?.let { "  💍$it/${p.ringDia}" } ?: "") + "\n")
             if (l.isEmpty()) append("Belum ada data.")
         }
@@ -980,10 +985,18 @@ class MainActivity : AppCompatActivity() {
                     try { Band.measure(this@MainActivity, Band.Kind.HR, 60) { t -> res.text = t } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
                     btns.forEach { it.isEnabled = true }
-                    val hr = Band.lastHr; val rm = Band.lastRmssd
-                    res.text = if (hr != null) "❤ $hr bpm" + (rm?.let { " · HRV $it ms" } ?: "") + " — masukkan hasil Omron"
-                        else "Detak gelang tidak terbaca — hasil Omron tetap bisa disimpan (tanpa kalibrasi)"
-                    askCuff(hr, rm, res)
+                    var hr = Band.lastHr; val rm = Band.lastRmssd
+                    var src = "gelang"
+                    if (hr == null) {
+                        // gelang tidak terbaca → pakai detak Fitbit beberapa menit terakhir (kalau sudah masuk Health Connect)
+                        hr = BpCal.fitbitHr(this@MainActivity, System.currentTimeMillis()); src = "fitbit"
+                    }
+                    res.text = when {
+                        hr != null && src == "fitbit" -> "Gelang tidak terbaca, dipakai detak Fitbit ❤ $hr bpm — masukkan hasil Omron"
+                        hr != null -> "❤ $hr bpm" + (rm?.let { " · HRV $it ms" } ?: "") + " — masukkan hasil Omron"
+                        else -> "Detak gelang tidak terbaca & data Fitbit belum masuk — simpan saja hasil Omron, detak Fitbit akan dilengkapi otomatis nanti"
+                    }
+                    askCuff(hr, rm, res, if (hr != null) src else null)
                 }
             }
             .setNegativeButton("Batal", null)
@@ -1036,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun askCuff(hr: Int?, rm: Int?, res: TextView) {
+    private fun askCuff(hr: Int?, rm: Int?, res: TextView, hrSrc: String? = if (hr != null) "gelang" else null) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(20), px(8), px(20), 0) }
         val s = EditText(this).apply { hint = "Sistolik"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         val d = EditText(this).apply { hint = "Diastolik"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
@@ -1050,7 +1063,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Simpan") { _, _ ->
                 val sv = s.text.toString().toIntOrNull(); val dv = d.text.toString().toIntOrNull()
                 if (sv == null || dv == null || sv !in 70..250 || dv !in 40..150 || dv >= sv) { toast("Angka tensi tidak valid"); return@setPositiveButton }
-                BpCal.add(this, sv, dv, hr, rm)
+                BpCal.add(this, sv, dv, hr, if (hrSrc == "fitbit") null else rm, hrSrc)
                 res.text = "🩺 $sv/$dv mmHg tersimpan" + (hr?.let { " · ❤ $it bpm" } ?: "")
                 updateCalStatus(); refresh()
             }
