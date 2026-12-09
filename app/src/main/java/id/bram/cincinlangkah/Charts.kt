@@ -189,12 +189,15 @@ fun colorDots(s: String, colors: List<Int>): CharSequence {
 class SleepView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
     override val hDp = 74f
     var segs: List<Ycbt.SleepSeg> = emptyList()
+    /** rentang waktu tetap (untuk menyejajarkan beberapa grafik); 0 = ikut data */
+    var rangeStart = 0L
+    var rangeEnd = 0L
     override fun onDraw(c: Canvas) {
         if (segs.isEmpty()) {
             if (!compact) c.drawText("Belum ada data tidur", 0f, px(30f), text); return
         }
-        val s0 = segs.first().startMs
-        val s1 = segs.maxOf { it.startMs + it.durSec * 1000L }
+        val s0 = if (rangeStart > 0) rangeStart else segs.minOf { it.startMs }
+        val s1 = if (rangeEnd > 0) rangeEnd else segs.maxOf { it.startMs + it.durSec * 1000L }
         val span = max(1L, s1 - s0).toFloat()
         val top = if (compact) 0f else px(6f)
         val bh = if (compact) height.toFloat() else px(36f)

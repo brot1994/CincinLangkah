@@ -233,6 +233,8 @@ class DetailActivity : AppCompatActivity() {
                 })
                 fun m(st: Int) = d.sleep.filter { it.stage == st }.sumOf { it.durSec } / 60
                 if (d.sleep.isNotEmpty()) sleepStats(d.sleep, asleep.roundToInt(), m(1), m(2), m(3), m(4))
+                val all = try { WatchData.sleepAll(this, date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                if (all.size >= 2) sleepCompare(all)
             }
             Metric.HEART -> {
                 val all = (d.heartRing + d.heartWatch + d.heartBand).sortedBy { it.tsMs }
@@ -351,6 +353,56 @@ class DetailActivity : AppCompatActivity() {
             if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
             listBox.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = px(8) })
         }
+    }
+
+    /** Perbandingan tidur antar perangkat (kalau malam itu memakai lebih dari satu) */
+    private fun sleepCompare(all: List<WatchData.SleepSrc>) {
+        listBox.addView(TextView(this).apply {
+            text = "📊 Perbandingan perangkat"; textSize = 16f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD
+            setPadding(px(4), px(14), 0, px(4))
+        })
+        // grafik tahap tidur tiap perangkat, sumbu waktu disamakan
+        val sp = all.flatMap { it.segs }
+        val t0 = sp.minOf { it.startMs }; val t1 = sp.maxOf { it.startMs + it.durSec * 1000L }
+        for (src in all) {
+            listBox.addView(TextView(this).apply { textSize = 13f; BandIcon.set(this, src.label); setTextColor(pal.muted); setPadding(px(4), px(6), 0, 0) })
+            listBox.addView(SleepView(this, pal).apply { segs = src.segs; rangeStart = t0; rangeEnd = t1 },
+                LinearLayout.LayoutParams(MATCH_PARENT, px(70)))
+        }
+        // tabel angka
+        fun mins(l: List<Ycbt.SleepSeg>, st: Int) = l.filter { it.stage == st }.sumOf { it.durSec } / 60
+        val rows = ArrayList<List<String>>()
+        rows += listOf("") + all.map { it.label }
+        rows += listOf("Total tidur") + all.map { a -> hm(a.segs.filter { it.stage in 1..3 }.sumOf { it.durSec } / 60) }
+        rows += listOf("Nyenyak") + all.map { hm(mins(it.segs, 1)) }
+        rows += listOf("Ringan") + all.map { hm(mins(it.segs, 2)) }
+        rows += listOf("REM") + all.map { hm(mins(it.segs, 3)) }
+        rows += listOf("Terjaga") + all.map { hm(mins(it.segs, 4)) }
+        rows += listOf("Tidur") + all.map { a -> a.segs.filter { it.stage in 1..3 }.minOfOrNull { it.startMs }?.let { tf.format(Date(it)) } ?: "–" }
+        rows += listOf("Bangun") + all.map { a -> a.segs.filter { it.stage in 1..3 }.maxOfOrNull { it.startMs + it.durSec * 1000L }?.let { tf.format(Date(it)) } ?: "–" }
+        rows += listOf("Detak tidur") + all.map { a -> a.hr.filter { it in 30..150 }.takeIf { it.isNotEmpty() }?.average()?.roundToInt()?.let { "$it bpm" } ?: "–" }
+        val table = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(12), px(10), px(12), px(10))
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(pal.card) }
+        }
+        rows.forEachIndexed { i, r ->
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(5), 0, px(5)) }
+            r.forEachIndexed { j, cell ->
+                line.addView(TextView(this).apply {
+                    textSize = if (i == 0) 12f else 13.5f
+                    BandIcon.set(this, cell)
+                    setTextColor(if (i == 0 || j == 0) pal.muted else pal.fg)
+                    if (i > 0 && j > 0) typeface = Typeface.DEFAULT_BOLD
+                    gravity = if (j == 0) Gravity.START else Gravity.END
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, if (j == 0) 1.2f else 1f))
+            }
+            table.addView(line)
+        }
+        listBox.addView(table, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8) })
+        listBox.addView(TextView(this).apply {
+            text = "Yang dipakai di ringkasan: Fitbit → gelang → cincin. Selisih antar alat wajar karena tiap alat punya cara sendiri menentukan tahap tidur."
+            textSize = 11f; setTextColor(pal.muted); setPadding(px(4), px(4), px(4), px(8))
+        })
     }
 
     private suspend fun sleepStats(segs: List<Ycbt.SleepSeg>, asleep: Int, deep: Int, light: Int, rem: Int, awake: Int) {

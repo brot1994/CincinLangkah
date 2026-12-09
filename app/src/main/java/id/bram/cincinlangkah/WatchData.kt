@@ -135,6 +135,32 @@ object WatchData {
         if (lastOrigins[what] != msg) { lastOrigins[what] = msg; AppLog.d("⌚ Sumber $what di Health Connect: $msg") }
     }
 
+    class SleepSrc(val label: String, val segs: List<Ycbt.SleepSeg>, val hr: List<Int>)
+
+    /** Tidur malam itu dari SEMUA perangkat yang dipakai (Fitbit/jam lain, gelang, cincin) — untuk perbandingan. */
+    suspend fun sleepAll(ctx: Context, date: LocalDate): List<SleepSrc> {
+        val zone = ZoneId.systemDefault()
+        val from = date.minusDays(1).atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli()
+        val to = date.atStartOfDay(zone).plusHours(14).toInstant().toEpochMilli()
+        val db = Db.get(ctx)
+        val out = ArrayList<SleepSrc>()
+        fun span(l: List<Ycbt.SleepSeg>): kotlin.Pair<Long, Long>? = l.filter { it.stage in 1..3 }.takeIf { it.isNotEmpty() }
+            ?.let { s -> s.minOf { it.startMs } to s.maxOf { it.startMs + it.durSec * 1000L } }
+        val hc = try { if (granted(ctx)) sleepHc(ctx, date) else emptyMap() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+        val fb = hc.filterKeys { isFitbit(it) }.values.flatten().sortedBy { it.startMs }
+        if (fb.isNotEmpty()) {
+            val hr = span(fb)?.let { (a, b) -> try { heart(ctx, a, b).map { it.hr } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() } } ?: emptyList()
+            out += SleepSrc("${BandIcon.FITBIT} Fitbit", fb, hr)
+        }
+        for ((pkg, l) in hc) if (!isFitbit(pkg) && l.isNotEmpty()) out += SleepSrc("⌚ " + pkg.substringAfterLast('.'), l, emptyList())
+        val band = db.bandSleep(from, to)
+        if (band.isNotEmpty()) out += SleepSrc("${BandIcon.TOKEN} Gelang", band, span(band)?.let { (a, b) -> db.bandHr(a, b).map { it.hr } } ?: emptyList())
+        val ring = db.sleep(from, to)
+        if (ring.isNotEmpty()) out += SleepSrc("💍 Cincin", ring, span(ring)?.let { (a, b) -> db.heart(a, b).map { it.hr } } ?: emptyList())
+        return out
+    }
+
     /** tidur dari wearable di Health Connect, dikelompokkan per aplikasi sumber */
     private suspend fun sleepHc(ctx: Context, date: LocalDate): Map<String, List<Ycbt.SleepSeg>> {
         if (!granted(ctx)) return emptyMap()
