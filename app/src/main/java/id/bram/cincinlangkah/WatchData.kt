@@ -65,7 +65,7 @@ object WatchData {
         if (!granted(ctx)) return emptyList()
         val c = HealthConnectClient.getOrCreate(ctx)
         return readAll(c, ExerciseSessionRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
-            .filter { HcSteps.isWearable(it.metadata.dataOrigin.packageName) }.map {
+            .filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }.map {
             val ty = mapType(it.exerciseType)
             Session(it.startTime.toEpochMilli(), it.endTime.toEpochMilli(), ty,
                 it.title?.takeIf { s -> s.isNotBlank() } ?: ty?.let { t -> Exercise.label(t) } ?: "Olahraga",
@@ -76,8 +76,9 @@ object WatchData {
     suspend fun heart(ctx: Context, from: Long, to: Long): List<Ycbt.HeartRec> {
         if (!granted(ctx)) return emptyList()
         val c = HealthConnectClient.getOrCreate(ctx)
-        val recs = readAll(c, HeartRateRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
-            .filter { HcSteps.isWearable(it.metadata.dataOrigin.packageName) }
+        val all = readAll(c, HeartRateRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
+        logOrigins("detak", all.map { it.metadata.dataOrigin.packageName })
+        val recs = all.filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
         // prioritas: Fitbit dulu, jam lain hanya kalau Fitbit kosong
         val fb = recs.filter { isFitbit(it.metadata.dataOrigin.packageName) }
         return (if (fb.isNotEmpty()) fb else recs)
@@ -86,7 +87,9 @@ object WatchData {
     }
 
     /** Tidur "malam sebelum" tanggal ini: 18:00 hari sebelumnya s/d 14:00. */
-    fun isFitbit(pkg: String) = pkg.contains("fitbit", ignoreCase = true)
+    fun isFitbit(pkg: String) = pkg.contains("fitbit", ignoreCase = true) || HcSteps.isGoogleHealth(pkg)
+    /** sumber detak/tidur/SpO₂/olahraga: semua aplikasi kecuali aplikasi ini sendiri & sensor HP bawaan */
+    fun isVitalSrc(ctx: Context, pkg: String) = pkg != ctx.packageName && !pkg.startsWith("id.bram.") && !pkg.startsWith("com.android.healthconnect")
     private val srcByDate = HashMap<LocalDate, String>()
     /** Nama sumber tidur ("Fitbit"/"gelang"/"jam") untuk tanggal itu (setelah sleep() dipanggil). */
     fun sleepSrc(date: LocalDate) = synchronized(srcByDate) { srcByDate[date] } ?: "jam"
@@ -107,6 +110,13 @@ object WatchData {
         return hc.values.flatten().sortedBy { it.startMs }
     }
 
+    private val lastOrigins = HashMap<String, String>()
+    /** catat aplikasi mana saja yang menulis data ke Health Connect (untuk cek Fitbit sudah tersambung) */
+    private fun logOrigins(what: String, pkgs: List<String>) {
+        val msg = if (pkgs.isEmpty()) "kosong" else pkgs.groupingBy { it }.eachCount().entries.joinToString { "${it.key}=${it.value}" }
+        if (lastOrigins[what] != msg) { lastOrigins[what] = msg; AppLog.d("⌚ Sumber $what di Health Connect: $msg") }
+    }
+
     /** tidur dari wearable di Health Connect, dikelompokkan per aplikasi sumber */
     private suspend fun sleepHc(ctx: Context, date: LocalDate): Map<String, List<Ycbt.SleepSeg>> {
         if (!granted(ctx)) return emptyMap()
@@ -115,9 +125,11 @@ object WatchData {
         val sFrom = date.minusDays(1).atStartOfDay(zone).plusHours(18).toInstant()
         val sTo = date.atStartOfDay(zone).plusHours(14).toInstant()
         val bySrc = HashMap<String, ArrayList<Ycbt.SleepSeg>>()
-        for (s in readAll(c, SleepSessionRecord::class, sFrom, sTo)) {
+        val recs = readAll(c, SleepSessionRecord::class, sFrom, sTo)
+        logOrigins("tidur", recs.map { it.metadata.dataOrigin.packageName })
+        for (s in recs) {
             val pkg = s.metadata.dataOrigin.packageName
-            if (!HcSteps.isWearable(pkg)) continue
+            if (!isVitalSrc(ctx, pkg)) continue
             val sleep = bySrc.getOrPut(pkg) { ArrayList() }
             if (s.stages.isEmpty()) {
                 sleep += Ycbt.SleepSeg(s.startTime.toEpochMilli(),
@@ -141,13 +153,17 @@ object WatchData {
         if (!granted(ctx)) return emptyList()
         val c = HealthConnectClient.getOrCreate(ctx)
         return readAll(c, OxygenSaturationRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
-            .filter { HcSteps.isWearable(it.metadata.dataOrigin.packageName) }
+            .filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
             .map { Ycbt.Vital(it.time.toEpochMilli(), "spo2", it.percentage.value.toInt()) }
             .filter { it.v1 in 70..100 }.sortedBy { it.tsMs }
     }
 
+    private var warnedPerm = false
     suspend fun load(ctx: Context, date: LocalDate): Day? {
-        if (!granted(ctx)) return null
+        if (!granted(ctx)) {
+            if (!warnedPerm) { warnedPerm = true; AppLog.d("⌚ Health Connect: izin baca detak/tidur/SpO₂ belum diberikan ke aplikasi ini") }
+            return null
+        }
         val zone = ZoneId.systemDefault()
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
         val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()

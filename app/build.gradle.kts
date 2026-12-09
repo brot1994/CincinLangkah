@@ -11,8 +11,8 @@ android {
         applicationId = "id.bram.cincinlangkah"
         minSdk = 28
         targetSdk = 34
-        versionCode = 51
-        versionName = "0.20.0"
+        versionCode = 52
+        versionName = "0.20.1"
     }
 
     buildFeatures { buildConfig = true }

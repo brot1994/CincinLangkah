@@ -23,7 +23,10 @@ object HcSteps {
     const val WATCH_SRC = "nl.appyhapps.healthsync"
     /** Sumber wearable (bukan HP): jam Huawei via Health Sync, Fitbit (Air / Pixel Watch) */
     fun isWearable(pkg: String): Boolean =
-        pkg == WATCH_SRC || pkg.contains("fitbit", ignoreCase = true)
+        pkg == WATCH_SRC || pkg.contains("fitbit", ignoreCase = true) || isGoogleHealth(pkg)
+    /** aplikasi Google yang menulis data Fitbit (mis. Fitbit Air lewat aplikasi Google Health / Fit) */
+    fun isGoogleHealth(pkg: String) = pkg.startsWith("com.google.android.apps.fitness") ||
+        pkg.startsWith("com.google.android.apps.health") || pkg.startsWith("com.google.android.apps.fitbit")
     private val watchByDate = HashMap<LocalDate, DoubleArray>()
 
     /** Langkah jam per jam untuk tanggal itu (terisi setelah hourly() dipanggil). */
