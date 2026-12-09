@@ -118,6 +118,27 @@ class MainActivity : AppCompatActivity() {
     }
     private var pendingSync: (() -> Unit)? = null
 
+    private val bandUi get() = BuildConfig.BAND_ONLY || Band.addr(this) != null
+
+    private val exportDoc = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val msg = try { withContext(Dispatchers.IO) { Backup.export(this@MainActivity, uri) } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Gagal ekspor: ${e.message}" }
+            androidx.appcompat.app.AlertDialog.Builder(this@MainActivity).setTitle("📤 Ekspor data").setMessage(msg).setPositiveButton("OK", null).show()
+        }
+    }
+    private val importDoc = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val msg = try { withContext(Dispatchers.IO) { Backup.import(this@MainActivity, uri) } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Gagal impor: ${e.message}" }
+            hcCache.clear()
+            androidx.appcompat.app.AlertDialog.Builder(this@MainActivity).setTitle("📥 Impor data").setMessage(msg)
+                .setPositiveButton("OK", null).setOnDismissListener { recreate() }.show()
+        }
+    }
+
     private val hcPerms = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         if (granted.containsAll(HcSteps.PERMS)) { toast("Health Connect diizinkan"); hcCache.clear(); refresh() }
         else toast("Izin Health Connect belum diberikan")
@@ -401,10 +422,10 @@ class MainActivity : AppCompatActivity() {
             t.spark.dayStart = ds; t.spark.invalidate()
         }
         fill(tSpo2, (watch?.spo2?.takeIf { it.isNotEmpty() } ?: day.spo2).sortedBy { it.tsMs }, "%")
-        if (BuildConfig.BAND_ONLY) fill(tBp, Db.get(this).vitals("stress", ds, ds + 86_400_000L), "")
+        if (bandUi) fill(tBp, Db.get(this).vitals("stress", ds, ds + 86_400_000L), "")
         else fill(tBp, day.bp, "", two = true)
         fill(tHrv, (watch?.hrv?.takeIf { it.isNotEmpty() } ?: day.hrv).sortedBy { it.tsMs }, "")
-        if (BuildConfig.BAND_ONLY) fill(tResp, (day.bp + Db.get(this).vitals("bpcuff", ds, ds + 86_400_000L) +
+        if (bandUi) fill(tResp, (day.bp + Db.get(this).vitals("bpcuff", ds, ds + 86_400_000L) +
             BpCal.estimates(this, ds, ds + 86_400_000L)).sortedBy { it.tsMs }, "", two = true) else fill(tResp, day.resp, "")
 
         renderExercise(day)
@@ -657,10 +678,10 @@ class MainActivity : AppCompatActivity() {
         val vr = row()
         root.addView(vr, rowLp())
         tSpo2 = tile(vr, "SpO₂", pal.spo2)
-        tBp = tile(vr, if (BuildConfig.BAND_ONLY) "Stres" else "Tensi", pal.bp)
+        tBp = tile(vr, if (bandUi) "Stres" else "Tensi", pal.bp)
         tHrv = tile(vr, "HRV", pal.hrv)
         // Lige Pantau: ubin ke-4 = Tensi (hasil ukur gelang / cincin)
-        tResp = tile(vr, if (BuildConfig.BAND_ONLY) "Tensi" else "Napas", if (BuildConfig.BAND_ONLY) pal.heart else pal.resp, last = true)
+        tResp = tile(vr, if (bandUi) "Tensi" else "Napas", if (bandUi) pal.heart else pal.resp, last = true)
 
         // ===== UKUR SEKARANG (gelang) =====
         if (Band.addr(this) != null) {
@@ -744,8 +765,8 @@ class MainActivity : AppCompatActivity() {
         fun go(v: View, m: Metric) = v.setOnClickListener { DetailActivity.open(this, m, date) }
         go(tSleep.box, Metric.SLEEP); go(tHeart.box, Metric.HEART); go(tEx.box, Metric.EXERCISE)
         tWeek.box.setOnClickListener { DetailActivity.open(this, Metric.STEPS, date, 1) }; go(hero, Metric.STEPS)
-        go(tSpo2.value.parent as View, Metric.SPO2); go(tBp.value.parent as View, if (BuildConfig.BAND_ONLY) Metric.STRESS else Metric.BP)
-        go(tHrv.value.parent as View, Metric.HRV); go(tResp.value.parent as View, if (BuildConfig.BAND_ONLY) Metric.BP else Metric.RESP)
+        go(tSpo2.value.parent as View, Metric.SPO2); go(tBp.value.parent as View, if (bandUi) Metric.STRESS else Metric.BP)
+        go(tHrv.value.parent as View, Metric.HRV); go(tResp.value.parent as View, if (bandUi) Metric.BP else Metric.RESP)
 
         hcBtn = bigButton("Hubungkan Samsung Health (Health Connect)", primary = false) { doHc() }
         root.addView(hcBtn)
@@ -779,6 +800,18 @@ class MainActivity : AppCompatActivity() {
             c7.addView(ra)
             c7.addView(note(if (RingBridge.cincinInstalled(this)) "Cincin Langkah terpasang: Lige Pantau membaca cincin tanpa menghapus riwayatnya, jadi data tetap masuk ke dua aplikasi."
                 else "Cincin Langkah tidak terpasang: Lige Pantau yang mengurus cincin sepenuhnya (riwayat di cincin dibersihkan setelah tersimpan)."))
+        } else {
+            c7.addView(note("Alamat Bluetooth gelang Lige (kosongkan kalau tidak pakai gelang)"))
+            val ba = edit(prefs.getString("band_addr", "") ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
+            ba.setOnFocusChangeListener { _, has ->
+                if (!has) {
+                    val v = ba.text.toString().trim().uppercase()
+                    val was = Band.addr(this) != null
+                    prefs.edit().putString("band_addr", v).apply()
+                    if (was != (v.isNotEmpty())) recreate()   // kotak & kartu gelang muncul/hilang
+                }
+            }
+            c7.addView(ba)
         }
         c7.addView(note("Berat badan (kg) — untuk perkiraan kalori olahraga (otomatis dari catatan berat program)"))
         val berat = edit(prefs.getInt("berat", 70).toString(), InputType.TYPE_CLASS_NUMBER)
@@ -817,6 +850,12 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("hapus_di_cincin", v).apply() }
             setPadding(0, px(8), 0, px(8))
         })
+        val bk = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, px(4)) }
+        bk.addView(smallButton("📤 Ekspor semua data") { exportDoc.launch(Backup.fileName(this)) })
+        bk.addView(smallButton("📥 Impor data") { importDoc.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) })
+        c7.addView(note(if (BuildConfig.BAND_ONLY) "Pindah ke Cincin Langkah: Ekspor di sini, lalu Impor berkasnya di Cincin Langkah."
+            else "Pindahan dari Lige Pantau: Ekspor di Lige Pantau, lalu Impor berkasnya di sini. Data yang sudah ada tidak terhapus."))
+        c7.addView(bk)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tools.addView(smallButton("Catat HP") { lifecycleScope.launch { PhoneSteps.sample(this@MainActivity, "manual"); refresh() } })
         tools.addView(smallButton("Izinkan latar") { askBattery() })
