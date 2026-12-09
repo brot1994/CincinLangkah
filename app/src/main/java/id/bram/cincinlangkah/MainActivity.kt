@@ -282,6 +282,9 @@ class MainActivity : AppCompatActivity() {
         }, "Bagikan log"))
     }
 
+    /** waktu data detak Fitbit terakhir yang sudah masuk Health Connect */
+    private var fitbitLast = 0L
+
     private fun updateStatus(err: String? = null) {
         val tf = SimpleDateFormat("HH:mm", Locale.US)
         val df = SimpleDateFormat("d MMM HH:mm", Locale("id", "ID"))
@@ -294,6 +297,8 @@ class MainActivity : AppCompatActivity() {
         if (bat >= 0) parts += "💍 $bat%"
         val bb = prefs.getInt("band_batt", -1)
         if (bb >= 0 && Band.addr(this) != null) parts += "${BandIcon.TOKEN} $bb%"
+        // Fitbit: baterai tidak tersedia lewat Health Connect → tampilkan jam data terakhir yang masuk
+        if (fitbitLast > 0) parts += "${BandIcon.FITBIT} " + (if (System.currentTimeMillis() - fitbitLast < 20 * 3_600_000L) tf else df).format(Date(fitbitLast))
         BandIcon.set(status, parts.joinToString("  ·  "))
     }
 
@@ -331,6 +336,7 @@ class MainActivity : AppCompatActivity() {
             val watch = try { WatchData.load(this@MainActivity, d) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.d("Data jam error: ${e.message}"); null }
+            watch?.heart?.lastOrNull()?.tsMs?.let { if (it > fitbitLast) { fitbitLast = it; updateStatus() } }
             val weekHc = HashMap<LocalDate, DoubleArray>()
             for (i in 0..6) { val wd = d.minusDays(i.toLong()); hcFor(wd)?.let { weekHc[wd] = it } }
             if (d == LocalDate.now()) try { Exercise.detect(this@MainActivity) }
