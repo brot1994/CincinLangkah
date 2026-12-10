@@ -109,6 +109,8 @@ object Report {
         val mPerStep = if (rSteps > 200 && rDist > 0) rDist.toDouble() / rSteps else 0.72
         val kcalPerStep = if (rSteps > 200 && rKcal > 0) rKcal.toDouble() / rSteps else 0.04
         val total = fused.sum()
+        // Fitbit: kalori aktif & jarak langsung dari Fitbit (lebih teliti: pakai detak terus-menerus)
+        val fx = WatchData.extraFor(date)
 
         // Tidur: malam sebelumnya 18:00 s/d siang 14:00
         val sleepFrom = date.minusDays(1).atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli()
@@ -120,7 +122,8 @@ object Report {
         if (heart.isEmpty()) heart = allRecs.filter { it.hr in 25..230 }.map { Ycbt.HeartRec(it.tsMs, it.hr) }
 
         return Day(date, sport, cum, phone, covered, hc, ring, phoneBest, fused, fromPhone,
-            total * mPerStep / 1000.0, total * kcalPerStep, sleep, heart,
+            fx?.distM?.takeIf { it > 0 }?.div(1000.0) ?: (total * mPerStep / 1000.0),
+            fx?.activeKcal?.takeIf { it > 0 } ?: (total * kcalPerStep), sleep, heart,
             db.vitals("bp", from, to), db.vitals("spo2", from, to),
             db.vitals("hrv", from, to), db.vitals("resp", from, to), watch, fromWatch,
             bandOrNull, fromBand, db.bandHr(from, to))

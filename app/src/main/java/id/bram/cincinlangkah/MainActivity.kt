@@ -273,7 +273,7 @@ class MainActivity : AppCompatActivity() {
     private fun doHc() {
         if (!HcSteps.available(this)) { toast("Health Connect tidak tersedia di HP ini"); return }
         lifecycleScope.launch {
-            if (HcSteps.granted(this@MainActivity) && WatchData.hrvGranted(this@MainActivity)) { hcCache.clear(); refresh() } else hcPerms.launch(HcSteps.REQUEST)
+            if (HcSteps.granted(this@MainActivity) && WatchData.hrvGranted(this@MainActivity) && WatchData.extraGranted(this@MainActivity)) { hcCache.clear(); refresh() } else hcPerms.launch(HcSteps.REQUEST)
         }
     }
 
@@ -298,6 +298,7 @@ class MainActivity : AppCompatActivity() {
 
     /** waktu data detak Fitbit terakhir yang sudah masuk Health Connect */
     private var fitbitLast = 0L
+    private var fitbitLine: TextView? = null
 
     private fun updateStatus(err: String? = null) {
         val tf = SimpleDateFormat("HH:mm", Locale.US)
@@ -342,11 +343,11 @@ class MainActivity : AppCompatActivity() {
             val hc = hcFor(d)
             hcBtn.visibility = if (hc == null && HcSteps.available(this@MainActivity)) View.VISIBLE else View.GONE
             // Izin baca di latar (untuk deteksi olahraga saat aplikasi tertutup), minta sekali
-            if (hc != null && !prefs.getBoolean("hc_hrv_asked", false)) {
-                prefs.edit().putBoolean("hc_watch_asked", true).putBoolean("hc_hrv_asked", true).apply()
+            if (hc != null && !prefs.getBoolean("hc_extra_asked", false)) {
+                prefs.edit().putBoolean("hc_watch_asked", true).putBoolean("hc_hrv_asked", true).putBoolean("hc_extra_asked", true).apply()
                 try {
                     if (!HcSteps.grantedBackground(this@MainActivity) || !WatchData.granted(this@MainActivity) ||
-                        !WatchData.hrvGranted(this@MainActivity))
+                        !WatchData.hrvGranted(this@MainActivity) || !WatchData.extraGranted(this@MainActivity))
                         hcPerms.launch(HcSteps.REQUEST)
                 } catch (_: Exception) {}
             }
@@ -356,6 +357,16 @@ class MainActivity : AppCompatActivity() {
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.d("Data jam error: ${e.message}"); null }
             watch?.heart?.lastOrNull()?.tsMs?.let { if (it > fitbitLast) { fitbitLast = it; updateStatus() } }
+            WatchData.extraFor(d).let { e ->
+                val parts = ArrayList<String>()
+                e?.restingHr?.let { parts += "detak istirahat $it" }
+                e?.resp?.let { parts += "napas %.0f/mnt".format(it) }
+                e?.vo2?.let { parts += "VO₂max %.0f".format(it) }
+                e?.floors?.takeIf { it > 0 }?.let { parts += "$it lantai" }
+                e?.totalKcal?.let { parts += "total %.0f kkal".format(it) }
+                fitbitLine?.let { tv -> if (parts.isEmpty()) tv.visibility = View.GONE
+                    else { tv.visibility = View.VISIBLE; BandIcon.set(tv, "${BandIcon.FITBIT} " + parts.joinToString(" · ")) } }
+            }
             if (GHealth.enabled(this@MainActivity)) try { GHealth.refreshDevices(this@MainActivity); updateStatus(); ghStatus?.text = ghText() }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             val weekHc = HashMap<LocalDate, DoubleArray>()
@@ -709,6 +720,8 @@ class MainActivity : AppCompatActivity() {
         tHrv = tile(vr, "HRV", pal.hrv)
         // Lige Pantau: ubin ke-4 = Tensi (hasil ukur gelang / cincin)
         tResp = tile(vr, if (bandUi) "Tensi" else "Napas", if (bandUi) pal.heart else pal.resp, last = true)
+        fitbitLine = note("").apply { visibility = View.GONE; setPadding(px(6), px(2), px(6), px(6)) }
+        root.addView(fitbitLine)
 
         // ===== UKUR SEKARANG (gelang) =====
         if (Band.addr(this) != null) {

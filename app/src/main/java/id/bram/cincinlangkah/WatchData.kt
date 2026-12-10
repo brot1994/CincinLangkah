@@ -3,7 +3,14 @@ package id.bram.cincinlangkah
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.FloorsClimbedRecord
+import androidx.health.connect.client.records.RespiratoryRateRecord
+import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
@@ -208,6 +215,61 @@ object WatchData {
     }
 
     private var warnedPerm = false
+    /** izin tambahan (tidak wajib): kalori, jarak, detak istirahat, napas, VO₂max, lantai */
+    val EXTRA_PERMS = setOf(
+        HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
+        HealthPermission.getReadPermission(DistanceRecord::class),
+        HealthPermission.getReadPermission(RestingHeartRateRecord::class),
+        HealthPermission.getReadPermission(RespiratoryRateRecord::class),
+        HealthPermission.getReadPermission(Vo2MaxRecord::class),
+        HealthPermission.getReadPermission(FloorsClimbedRecord::class),
+    )
+
+    suspend fun extraGranted(ctx: Context): Boolean = HcSteps.available(ctx) &&
+        HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions().containsAll(EXTRA_PERMS)
+
+    /** data tambahan Fitbit per hari */
+    class Extra(val activeKcal: Double?, val totalKcal: Double?, val distM: Double?, val restingHr: Int?,
+                val resp: Double?, val vo2: Double?, val floors: Int?)
+
+    private val extraByDate = HashMap<LocalDate, Extra>()
+    fun extraFor(date: LocalDate): Extra? = synchronized(extraByDate) { extraByDate[date] }
+
+    suspend fun extra(ctx: Context, date: LocalDate): Extra? {
+        val c = HealthConnectClient.getOrCreate(ctx)
+        val granted = c.permissionController.getGrantedPermissions()
+        val zone = ZoneId.systemDefault()
+        val from = date.atStartOfDay(zone).toInstant(); val to = date.plusDays(1).atStartOfDay(zone).toInstant()
+        fun ok(k: KClass<out Record>) = granted.contains(HealthPermission.getReadPermission(k))
+        fun fb(r: Record) = isFitbit(r.metadata.dataOrigin.packageName)
+        suspend fun <T : Record> rd(k: KClass<T>): List<T> = if (!ok(k)) emptyList() else try { readAll(c, k, from, to) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val act = rd(ActiveCaloriesBurnedRecord::class).filter(::fb)
+        val tot = rd(TotalCaloriesBurnedRecord::class).filter(::fb)
+        val dist = rd(DistanceRecord::class).filter(::fb)
+        val rhr = rd(RestingHeartRateRecord::class).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
+        val resp = rd(RespiratoryRateRecord::class).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
+        val vo2 = rd(Vo2MaxRecord::class).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
+        val fl = rd(FloorsClimbedRecord::class).filter(::fb)
+        val e = Extra(
+            act.takeIf { it.isNotEmpty() }?.sumOf { it.energy.inKilocalories },
+            tot.takeIf { it.isNotEmpty() }?.sumOf { it.energy.inKilocalories },
+            dist.takeIf { it.isNotEmpty() }?.sumOf { it.distance.inMeters },
+            rhr.maxByOrNull { it.time }?.beatsPerMinute?.toInt(),
+            resp.maxByOrNull { it.time }?.rate,
+            vo2.maxByOrNull { it.time }?.vo2MillilitersPerMinuteKilogram,
+            fl.takeIf { it.isNotEmpty() }?.sumOf { it.floors }?.toInt(),
+        )
+        synchronized(extraByDate) { extraByDate[date] = e }
+        val msg = "⌚ Fitbit $date: kalori aktif ${e.activeKcal?.toInt() ?: "-"}, total ${e.totalKcal?.toInt() ?: "-"} kkal, " +
+            "jarak ${e.distM?.let { "%.2f km".format(it / 1000) } ?: "-"}, detak istirahat ${e.restingHr ?: "-"}, napas ${e.resp?.let { "%.1f".format(it) } ?: "-"}, " +
+            "VO₂max ${e.vo2?.let { "%.0f".format(it) } ?: "-"}, lantai ${e.floors ?: "-"}"
+        if (lastExtraLog[date] != msg) { lastExtraLog[date] = msg; AppLog.d(msg) }
+        return e
+    }
+    private val lastExtraLog = HashMap<LocalDate, String>()
+
     suspend fun load(ctx: Context, date: LocalDate): Day? {
         if (!granted(ctx)) {
             if (!warnedPerm) { warnedPerm = true; AppLog.d("⌚ Health Connect: izin baca detak/tidur/SpO₂ belum diberikan ke aplikasi ini") }
@@ -221,6 +283,7 @@ object WatchData {
         val spo2 = spo2(ctx, from, to)
         val sess = sessions(ctx, from, to)
         val hrv = try { hrv(ctx, from, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        try { extra(ctx, date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
 
         val msg = "⌚ Health Connect $date: HR ${heart.size} titik, tidur ${sleep.sumOf { it.durSec } / 60} mnt, " +
             "SpO2 ${spo2.size}, HRV ${hrv.size}, olahraga ${sess.size}" +
