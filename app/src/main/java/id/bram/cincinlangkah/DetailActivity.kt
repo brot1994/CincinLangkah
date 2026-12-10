@@ -237,13 +237,19 @@ class DetailActivity : AppCompatActivity() {
                 if (all.size >= 2) sleepCompare(all)
             }
             Metric.HEART -> {
-                val all = (d.heartRing + d.heartWatch + d.heartBand).sortedBy { it.tsMs }
-                big.text = if (all.isEmpty()) "–" else fmt(all.map { it.hr }.average())
-                sub.text = if (all.isEmpty()) "belum ada data" else
-                    "rata² · ${all.minOf { it.hr }}–${all.maxOf { it.hr }} · terakhir ${all.last().hr} (${tf.format(Date(all.last().tsMs))})"
-                chartBox.addView(HeartView(this, pal).apply { pts = d.heartRing; watch = d.heartWatch; band = d.heartBand; dayStart = ds; hOverride = 160f })
-                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.band to "${BandIcon.TOKEN} Gelang", pal.heart to "${BandIcon.FITBIT} Fitbit")
-                    .filter { RingBridge.hasRing(this@DetailActivity) || it.second != "Cincin" }))
+                val all = (d.heartRing + d.heartWatch + d.heartBand).filter { it.hr in 25..230 }.sortedBy { it.tsMs }
+                val z = heartZones(all)
+                big.text = if (all.isEmpty()) "–" else "${all.minOf { it.hr }}–${all.maxOf { it.hr }} bpm"
+                sub.text = if (all.isEmpty()) "belum ada data" else all.maxBy { it.hr }.let { m ->
+                    "Tertinggi ${m.hr} bpm di zona ${HrZones.NAMES[z.zone(m.hr)].lowercase()} (${tf.format(Date(m.tsMs))}) · rata² ${all.map { it.hr }.average().roundToInt()} · terakhir ${all.last().hr}" }
+                chartBox.addView(HeartZoneView(this, pal).apply { pts = d.heartRing; watch = d.heartWatch; band = d.heartBand; dayStart = ds; zones = z })
+                chartBox.addView(TextView(this).apply {
+                    text = colorDots("● Ringan   ● Sedang   ● Berat   ● Puncak", HrZones.COLORS); textSize = 12.5f
+                    setTextColor(pal.muted); gravity = Gravity.CENTER; setPadding(0, px(6), 0, 0)
+                })
+                chartBox.addView(legendRow(listOf(pal.ring to "Cincin", pal.band to "${BandIcon.TOKEN} Gelang", android.graphics.Color.parseColor("#38BDF8") to "${BandIcon.FITBIT} Fitbit")
+                    .filter { (it.second == "Cincin" && d.heartRing.isNotEmpty()) || (it.second.endsWith("Gelang") && d.heartBand.isNotEmpty()) || (it.second.endsWith("Fitbit") && d.heartWatch.isNotEmpty()) }))
+                if (all.isNotEmpty()) zoneStats(z, when { d.heartWatch.isNotEmpty() -> d.heartWatch; d.heartBand.isNotEmpty() -> d.heartBand; else -> d.heartRing })
             }
             Metric.EXERCISE -> {
                 val mins = d.sessions.sumOf { ((it.second - it.first) / 60_000L).toInt() }
@@ -444,6 +450,46 @@ class DetailActivity : AppCompatActivity() {
             text = "Kontinuitas = panjang rata-rata blok tidur nyenyak dikurangi jumlah terbangun (hitungan aplikasi ini, bukan angka QWatch)."
             textSize = 11f; setTextColor(pal.muted); setPadding(px(4), px(2), px(4), px(8))
         })
+    }
+
+    /** batas zona: detak istirahat (Fitbit, atau perkiraan dari data hari itu) & detak maks 220 − umur */
+    private fun heartZones(all: List<Ycbt.HeartRec>): HrZones {
+        val age = Program.age(Program.cfg(this).birth, date)
+        val rest = WatchData.extraFor(date)?.restingHr
+            ?: all.map { it.hr }.sorted().let { s -> if (s.size >= 10) s[s.size / 10] else null }
+            ?: 65
+        return HrZones(rest, 220 - age)
+    }
+
+    private fun zoneStats(z: HrZones, l: List<Ycbt.HeartRec>) {
+        val mins = HrZones.minutes(z, l)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(14), px(12), px(14), px(12))
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(pal.card) }
+        }
+        box.addView(TextView(this).apply { text = "Waktu di zona detak"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.fg) })
+        box.addView(TextView(this).apply {
+            text = "Detak istirahat ${z.rest} · maks ${z.max} (220 − umur)"; textSize = 11.5f; setTextColor(pal.muted); setPadding(0, px(2), 0, px(8))
+        })
+        val ranges = listOf("< ${z.moderate}", "${z.moderate}–${z.vigorous - 1}", "${z.vigorous}–${z.peak - 1}", "≥ ${z.peak}")
+        val top = mins.maxOrNull()?.coerceAtLeast(1) ?: 1
+        for (i in 3 downTo 0) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(4), 0, px(4)) }
+            row.addView(TextView(this).apply {
+                text = colorDots("● ${HrZones.NAMES[i]}", listOf(HrZones.COLORS[i])); textSize = 13f; setTextColor(pal.fg)
+            }, LinearLayout.LayoutParams(px(80), WRAP_CONTENT))
+            row.addView(TextView(this).apply { text = ranges[i]; textSize = 11.5f; setTextColor(pal.muted) }, LinearLayout.LayoutParams(px(64), WRAP_CONTENT))
+            val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            bar.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(4).toFloat(); setColor(HrZones.COLORS[i]) } },
+                LinearLayout.LayoutParams(0, px(8), mins[i].toFloat().coerceAtLeast(if (mins[i] > 0) top * 0.02f else 0f)))
+            bar.addView(View(this), LinearLayout.LayoutParams(0, px(8), (top - mins[i]).toFloat().coerceAtLeast(0f) + 0.001f))
+            row.addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = if (mins[i] >= 60) "${mins[i] / 60} j ${mins[i] % 60} m" else "${mins[i]} mnt"; textSize = 13f; setTextColor(pal.fg); gravity = Gravity.END
+            }, LinearLayout.LayoutParams(px(70), WRAP_CONTENT))
+            box.addView(row)
+        }
+        listBox.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = px(10) })
     }
 
     private fun stressStats(v: List<Int>) {

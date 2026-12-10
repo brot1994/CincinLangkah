@@ -580,3 +580,86 @@ class ScoreBarsView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
         for (h in listOf(0, 6, 12, 18)) c.drawText("%02d".format(h), left + w * h, height - px(4f), text)
     }
 }
+
+/** Zona detak jantung (mirip Google Health): batas dari detak istirahat & detak maksimal (220 − umur). */
+class HrZones(val rest: Int, val max: Int) {
+    private fun at(f: Double) = (rest + f * (max - rest)).roundToInt()
+    val moderate = at(0.475); val vigorous = at(0.665); val peak = at(0.89)
+    fun zone(hr: Int) = when { hr >= peak -> 3; hr >= vigorous -> 2; hr >= moderate -> 1; else -> 0 }
+    companion object {
+        val NAMES = listOf("Ringan", "Sedang", "Berat", "Puncak")
+        val COLORS = listOf("#22D3EE", "#34D399", "#FBBF24", "#F87171").map { Color.parseColor(it) }
+        /** menit di tiap zona; tiap titik mewakili jarak ke titik berikutnya (maks 10 menit) */
+        fun minutes(z: HrZones, l: List<Ycbt.HeartRec>): IntArray {
+            val out = DoubleArray(4); val s = l.sortedBy { it.tsMs }
+            for (i in s.indices) {
+                val gap = if (i + 1 < s.size) (s[i + 1].tsMs - s[i].tsMs) / 60_000.0 else 1.0
+                out[z.zone(s[i].hr)] += gap.coerceIn(0.0, 10.0)
+            }
+            return IntArray(4) { out[it].roundToInt() }
+        }
+    }
+}
+
+/** Grafik detak harian bergaya Google Health: batang abu-abu rentang min–maks per 20 menit, garis detak, dan garis zona titik-titik. */
+class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
+    override val hDp = 220f
+    var pts: List<Ycbt.HeartRec> = emptyList()
+    var watch: List<Ycbt.HeartRec> = emptyList()
+    var band: List<Ycbt.HeartRec> = emptyList()
+    var dayStart = 0L
+    var zones = HrZones(65, 170)
+    override fun onDraw(c: Canvas) {
+        val all = (pts + watch + band).filter { it.hr in 25..230 }
+        val right = width - px(34f)
+        val top = px(8f); val bottom = height - px(22f)
+        val lo = 30; val hi = max(zones.peak + 8, (all.maxOfOrNull { it.hr } ?: 0) + 5)
+        fun yv(v: Int) = bottom - (bottom - top) * (v - lo) / (hi - lo).toFloat()
+        val day = 86_400_000f
+        fun xt(t: Long) = right * ((t - dayStart) / day)
+        // garis zona titik-titik + label kanan
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+        val lines = listOf(lo to HrZones.COLORS[0], zones.moderate to HrZones.COLORS[1], zones.vigorous to HrZones.COLORS[2], zones.peak to HrZones.COLORS[3])
+        for ((v, col) in lines) {
+            val y = yv(v); dot.color = col
+            var x = 0f; while (x < right - px(4f)) { c.drawCircle(x, y, px(1.3f), dot); x += px(if (v == lo) 14f else 7f) }
+            c.drawText("$v", right + px(6f), y + px(4f), text)
+        }
+        // detak istirahat sebagai label saja
+        c.drawText("${zones.rest}", right + px(6f), yv(zones.rest) + px(4f), text)
+        if (all.isEmpty()) { c.drawText("Belum ada data detak jantung", px(8f), (top + bottom) / 2, text); drawX(c, right); return }
+        // batang rentang per 20 menit
+        val bucket = 20 * 60_000L
+        fill.color = Color.argb(if (pal.night) 70 else 55, 150, 150, 150)
+        val bw = max(px(3f), right * bucket / day * 0.55f)
+        for ((k, g) in all.groupBy { (it.tsMs - dayStart) / bucket }) {
+            val a = g.minOf { it.hr }; val b = g.maxOf { it.hr }
+            val cx = xt(dayStart + k * bucket + bucket / 2)
+            val y1 = yv(b) - px(2f); val y2 = yv(a) + px(2f)
+            c.drawRoundRect(RectF(cx - bw / 2, y1, cx + bw / 2, y2), bw / 2, bw / 2, fill)
+        }
+        // garis: rata-rata per 5 menit agar halus
+        fun drawLine(list: List<Ycbt.HeartRec>, col: Int) {
+            if (list.isEmpty()) return
+            val avg = list.groupBy { it.tsMs / 300_000L }.toSortedMap().map { (k, g) -> k * 300_000L + 150_000L to g.map { it.hr }.average() }
+            val p = Path(); var prev = -1L
+            for ((t, v) in avg) {
+                val x = xt(t); val y = bottom - (bottom - top) * ((v - lo) / (hi - lo)).toFloat()
+                if (prev < 0 || t - prev > 30 * 60_000L) p.moveTo(x, y) else p.lineTo(x, y); prev = t
+            }
+            line.color = col; line.strokeWidth = px(2f); line.strokeJoin = Paint.Join.ROUND; line.pathEffect = null
+            c.drawPath(p, line)
+        }
+        drawLine(band, pal.band)
+        drawLine(pts, pal.ring)
+        drawLine(watch, Color.parseColor("#38BDF8"))
+        drawX(c, right)
+    }
+    private fun drawX(c: Canvas, right: Float) {
+        for (h in listOf(0, 4, 8, 12, 16, 20)) {
+            val x = right * h / 24f
+            c.drawText("%02d".format(h), if (h == 0) 0f else x - px(7f), height - px(4f), text)
+        }
+        c.drawText("24", right - px(12f), height - px(4f), text)
+    }
+}
