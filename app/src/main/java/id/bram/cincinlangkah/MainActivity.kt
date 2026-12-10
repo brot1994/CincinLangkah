@@ -76,6 +76,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var heartView: HeartView
     private lateinit var week: WeekView
     private lateinit var scroll: ScrollView
+    private var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout? = null
+    private var pulling = false
     private lateinit var rings: ActivityRingsView
     private lateinit var mKcal: Pair<TextView, TextView>
     private lateinit var mSteps: Pair<TextView, TextView>
@@ -227,6 +229,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- aksi ----------------
+    private fun pullRefresh() {
+        hcCache.clear()
+        lifecycleScope.launch { try { if (GHealth.enabled(this@MainActivity)) { GHealth.refreshDevices(this@MainActivity, 0); updateStatus() } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {} }
+        if (ring != null || SyncWorker.running || Band.running || SyncWorker.busy) {
+            // sinkron sedang jalan → cukup muat ulang tampilan
+            refresh(); swipe?.postDelayed({ swipe?.isRefreshing = false }, 800); return
+        }
+        if (!hasBtPerms()) { swipe?.isRefreshing = false; doSync(); return }
+        pulling = true
+        doSync()
+        // jaga-jaga: jangan biarkan putaran tampil selamanya
+        swipe?.postDelayed({ if (pulling) { pulling = false; swipe?.isRefreshing = false } }, 90_000)
+    }
+
+    private fun pullDone() { if (pulling) { pulling = false; swipe?.isRefreshing = false } }
+
     private fun doSync() {
         if (BuildConfig.BAND_ONLY) {
             if (!hasBtPerms()) { pendingSync = { doSync() }; basePerms.launch(btPermList()); return }
@@ -240,7 +258,7 @@ class MainActivity : AppCompatActivity() {
                 syncBtn.text = "⟳"
                 if (ok) prefs.edit().putLong("last_sync", System.currentTimeMillis()).apply()
                 updateStatus(if (ok) null else "✖ cincin/gelang tidak tersambung")
-                refresh()
+                refresh(); pullDone()
             }
             return
         }
@@ -264,8 +282,8 @@ class MainActivity : AppCompatActivity() {
                 if (Band.addr(this) != null) lifecycleScope.launch {
                     status.text = "Sinkron gelang…"
                     try { Band.sync(this@MainActivity) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
-                    updateStatus(); refresh()
-                }
+                    updateStatus(); refresh(); pullDone()
+                } else pullDone()
             }
         }.also { it.start(a.ifEmpty { null }) }
     }
@@ -926,7 +944,14 @@ class MainActivity : AppCompatActivity() {
         root.addView(settingsBox)
 
         scroll = ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) }
-        setContentView(scroll)
+        // tarik ke bawah untuk sinkron + muat ulang (seperti Google Health)
+        swipe = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this).apply {
+            addView(scroll)
+            setColorSchemeColors(pal.ring)
+            setProgressBackgroundColorSchemeColor(pal.card)
+            setOnRefreshListener { pullRefresh() }
+        }
+        setContentView(swipe)
     }
 
     private fun tinted(color: Int?) = if (color == null) pal.card

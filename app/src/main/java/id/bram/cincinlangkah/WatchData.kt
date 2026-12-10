@@ -121,18 +121,64 @@ object WatchData {
 
     /**
      * Tidur dengan urutan prioritas: Fitbit → gelang Lige → jam lain (Health Connect).
-     * Cincin dipakai pemanggil kalau semua ini kosong.
+     * Cincin dipakai pemanggil kalau semua ini kosong. Tidur singkat dari gelang/cincin di luar sesi utama ikut ditambahkan.
      */
     suspend fun sleep(ctx: Context, date: LocalDate): List<Ycbt.SleepSeg> {
         val hc = try { sleepHc(ctx, date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyMap() }
         val fb = hc.filterKeys { isFitbit(it) }.values.flatten().sortedBy { it.startMs }
-        if (fb.isNotEmpty()) { synchronized(srcByDate) { srcByDate[date] = "Fitbit" }; return fb }
         val zone = ZoneId.systemDefault()
-        val band = Db.get(ctx).bandSleep(date.minusDays(1).atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli(),
-            date.atStartOfDay(zone).plusHours(14).toInstant().toEpochMilli())
-        if (band.isNotEmpty()) { synchronized(srcByDate) { srcByDate[date] = "gelang" }; return band }
+        val wFrom = date.minusDays(1).atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli()
+        val wTo = date.atStartOfDay(zone).plusHours(14).toInstant().toEpochMilli()
+        val db = Db.get(ctx)
+        val band = db.bandSleep(wFrom, wTo)
+        if (fb.isNotEmpty()) {
+            synchronized(srcByDate) { srcByDate[date] = "Fitbit" }
+            return withNaps(date, fb, listOf("gelang" to band, "cincin" to db.sleep(wFrom, wTo)))
+        }
+        if (band.isNotEmpty()) {
+            synchronized(srcByDate) { srcByDate[date] = "gelang" }
+            return withNaps(date, band, listOf("cincin" to db.sleep(wFrom, wTo)))
+        }
         synchronized(srcByDate) { srcByDate[date] = "jam" }
         return hc.values.flatten().sortedBy { it.startMs }
+    }
+
+    private val napLogged = HashSet<String>()
+
+    /** kelompokkan potongan tidur jadi blok (jeda > 20 menit = blok baru), kembalikan [mulai, selesai] tiap blok */
+    private fun blocks(l: List<Ycbt.SleepSeg>): List<kotlin.Pair<List<Ycbt.SleepSeg>, LongRange>> {
+        val out = ArrayList<kotlin.Pair<List<Ycbt.SleepSeg>, LongRange>>()
+        var cur = ArrayList<Ycbt.SleepSeg>(); var a = 0L; var b = 0L
+        for (s in l.sortedBy { it.startMs }) {
+            val e = s.startMs + s.durSec * 1000L
+            if (cur.isNotEmpty() && s.startMs - b > 20 * 60_000L) { out += cur to (a..b); cur = ArrayList() }
+            if (cur.isEmpty()) a = s.startMs
+            cur += s; b = maxOf(b, e)
+        }
+        if (cur.isNotEmpty()) out += cur to (a..b)
+        return out
+    }
+
+    /**
+     * Tambahkan tidur siang/power nap dari perangkat lain (gelang/cincin) yang TIDAK tumpang-tindih
+     * dengan sesi tidur sumber utama — misalnya Fitbit melewatkan tidur singkat < 1 jam.
+     */
+    private fun withNaps(date: LocalDate, main: List<Ycbt.SleepSeg>, others: List<kotlin.Pair<String, List<Ycbt.SleepSeg>>>): List<Ycbt.SleepSeg> {
+        val pad = 15 * 60_000L
+        val taken = ArrayList(blocks(main).map { (it.second.first - pad)..(it.second.last + pad) })
+        val out = ArrayList(main)
+        for ((name, l) in others) for ((segs, r) in blocks(l)) {
+            val asleep = segs.filter { it.stage in 1..3 }.sumOf { it.durSec }
+            if (asleep < 10 * 60) continue
+            if (taken.any { r.first <= it.last && r.last >= it.first }) continue
+            out += segs; taken += (r.first - pad)..(r.last + pad)
+            val key = "$date@${r.first}"
+            if (napLogged.add(key)) AppLog.d("😴 Tidur singkat dari $name ditambahkan: %s–%s (%d mnt)".format(
+                java.time.Instant.ofEpochMilli(r.first).atZone(ZoneId.systemDefault()).toLocalTime().withNano(0).withSecond(0),
+                java.time.Instant.ofEpochMilli(r.last).atZone(ZoneId.systemDefault()).toLocalTime().withNano(0).withSecond(0),
+                asleep / 60))
+        }
+        return out.sortedBy { it.startMs }
     }
 
     private val lastOrigins = HashMap<String, String>()
