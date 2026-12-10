@@ -95,7 +95,7 @@ object WatchData {
         if (!granted(ctx)) return emptyList()
         val c = HealthConnectClient.getOrCreate(ctx)
         val all = readAll(c, HeartRateRecord::class, Instant.ofEpochMilli(from), Instant.ofEpochMilli(to))
-        logOrigins("detak", all.map { it.metadata.dataOrigin.packageName })
+        logOrigins("detak", all.map { it.metadata.dataOrigin.packageName }, from)
         val recs = all.filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
         // prioritas: Fitbit dulu, jam lain hanya kalau Fitbit kosong
         val fb = recs.filter { isFitbit(it.metadata.dataOrigin.packageName) }
@@ -130,9 +130,14 @@ object WatchData {
 
     private val lastOrigins = HashMap<String, String>()
     /** catat aplikasi mana saja yang menulis data ke Health Connect (untuk cek Fitbit sudah tersambung) */
-    private fun logOrigins(what: String, pkgs: List<String>) {
-        val msg = if (pkgs.isEmpty()) "kosong" else pkgs.groupingBy { it }.eachCount().entries.joinToString { "${it.key}=${it.value}" }
-        if (lastOrigins[what] != msg) { lastOrigins[what] = msg; AppLog.d("⌚ Sumber $what di Health Connect: $msg") }
+    private fun logOrigins(what: String, pkgs: List<String>, from: Long) {
+        // dicatat sekali per jenis+rentang waktu, dan hanya nama aplikasinya (jumlah titik berubah terus → tidak memenuhi log)
+        val msg = if (pkgs.isEmpty()) "kosong" else pkgs.distinct().sorted().joinToString()
+        val key = "$what@${from / 3_600_000L}"
+        if (lastOrigins[key] != msg) {
+            lastOrigins[key] = msg
+            if (pkgs.isNotEmpty() && lastOrigins["any:$what"] != msg) { lastOrigins["any:$what"] = msg; AppLog.d("⌚ Sumber $what di Health Connect: $msg") }
+        }
     }
 
     class SleepSrc(val label: String, val segs: List<Ycbt.SleepSeg>, val hr: List<Int>)
@@ -170,7 +175,7 @@ object WatchData {
         val sTo = date.atStartOfDay(zone).plusHours(14).toInstant()
         val bySrc = HashMap<String, ArrayList<Ycbt.SleepSeg>>()
         val recs = readAll(c, SleepSessionRecord::class, sFrom, sTo)
-        logOrigins("tidur", recs.map { it.metadata.dataOrigin.packageName })
+        logOrigins("tidur", recs.map { it.metadata.dataOrigin.packageName }, sFrom.toEpochMilli())
         for (s in recs) {
             val pkg = s.metadata.dataOrigin.packageName
             if (!isVitalSrc(ctx, pkg)) continue
