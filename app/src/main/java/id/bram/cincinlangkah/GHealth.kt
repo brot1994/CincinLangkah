@@ -1,0 +1,118 @@
+package id.bram.cincinlangkah
+
+import android.app.Activity
+import android.content.Context
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.resume
+
+/**
+ * Google Health API (pengganti Fitbit Web API): untuk info yang tidak ada di Health Connect,
+ * mis. baterai Fitbit & waktu sinkron terakhir. Login lewat akun Google (kunci OAuth jenis Android).
+ */
+object GHealth {
+    private const val BASE = "https://health.googleapis.com/v4"
+    private val SCOPES = listOf(
+        "https://www.googleapis.com/auth/googlehealth.settings.readonly",
+        "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+        "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+        "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    )
+
+    class Device(val type: String, val battery: Int?, val batteryStatus: String?, val lastSync: Long?, val version: String?)
+
+    private fun p(ctx: Context) = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+    fun enabled(ctx: Context) = p(ctx).getBoolean("gh_on", false)
+
+    private fun request() = AuthorizationRequest.builder().setRequestedScopes(SCOPES.map { Scope(it) }).build()
+
+    /** dari tombol: minta izin (menampilkan layar login Google kalau perlu) */
+    fun connect(act: Activity, launcher: ActivityResultLauncher<IntentSenderRequest>, done: (String) -> Unit) {
+        p(act).edit().putBoolean("gh_on", true).apply()
+        Identity.getAuthorizationClient(act).authorize(request())
+            .addOnSuccessListener { r ->
+                if (r.hasResolution()) {
+                    val pi = r.pendingIntent
+                    if (pi != null) launcher.launch(IntentSenderRequest.Builder(pi.intentSender).build()) else done("Gagal: tidak ada layar login")
+                } else done(if (r.accessToken != null) "Tersambung ✔" else "Gagal: token kosong")
+            }
+            .addOnFailureListener { e -> AppLog.d("🔗 Google Health: gagal minta izin: ${e.message}"); done("Gagal: ${e.message}") }
+    }
+
+    /** hasil layar login */
+    fun onResult(act: Activity, data: android.content.Intent?): String = try {
+        val r: AuthorizationResult = Identity.getAuthorizationClient(act).getAuthorizationResultFromIntent(data)
+        if (r.accessToken != null) { p(act).edit().putBoolean("gh_need_login", false).apply(); "Tersambung ✔" } else "Gagal: token kosong"
+    } catch (e: Exception) { AppLog.d("🔗 Google Health: login dibatalkan/gagal: ${e.message}"); "Gagal: ${e.message}" }
+
+    /** token tanpa layar (kalau izin masih berlaku); null kalau perlu login ulang */
+    private suspend fun token(ctx: Context): String? = suspendCancellableCoroutine { cont ->
+        Identity.getAuthorizationClient(ctx).authorize(request())
+            .addOnSuccessListener { r ->
+                if (r.hasResolution() || r.accessToken == null) { p(ctx).edit().putBoolean("gh_need_login", true).apply(); cont.resume(null) }
+                else { p(ctx).edit().putBoolean("gh_need_login", false).apply(); cont.resume(r.accessToken) }
+            }
+            .addOnFailureListener { e -> AppLog.d("🔗 Google Health: token gagal: ${e.message}"); cont.resume(null) }
+    }
+
+    fun needLogin(ctx: Context) = enabled(ctx) && p(ctx).getBoolean("gh_need_login", false)
+
+    private fun get(url: String, tok: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000; c.readTimeout = 20_000
+        c.setRequestProperty("Authorization", "Bearer $tok")
+        c.setRequestProperty("Accept", "application/json")
+        val code = c.responseCode
+        val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        c.disconnect()
+        return code to body
+    }
+
+    private fun parseTime(s: String?): Long? = try { s?.let { java.time.Instant.parse(it).toEpochMilli() } } catch (_: Exception) { null }
+
+    /** baca perangkat Fitbit (baterai & sinkron terakhir), simpan ke setelan; dibatasi tiap [minGapMs] */
+    suspend fun refreshDevices(ctx: Context, minGapMs: Long = 10 * 60_000L): Device? {
+        if (!enabled(ctx)) return null
+        val now = System.currentTimeMillis()
+        if (now - p(ctx).getLong("gh_checked", 0) < minGapMs) return cached(ctx)
+        p(ctx).edit().putLong("gh_checked", now).apply()
+        val tok = token(ctx) ?: return cached(ctx)
+        return withContext(Dispatchers.IO) {
+            try {
+                val (code, body) = get("$BASE/users/me/pairedDevices", tok)
+                if (code !in 200..299) { AppLog.d("🔗 Google Health perangkat: HTTP $code ${body.take(300)}"); return@withContext cached(ctx) }
+                val arr = JSONObject(body).optJSONArray("pairedDevices")
+                val list = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }.map { o ->
+                    Device(o.optString("deviceType"), o.optInt("batteryLevel", -1).takeIf { it >= 0 },
+                        o.optString("batteryStatus").takeIf { it.isNotEmpty() }, parseTime(o.optString("lastSyncTime").takeIf { it.isNotEmpty() }),
+                        o.optString("deviceVersion").takeIf { it.isNotEmpty() })
+                }
+                AppLog.d("🔗 Google Health perangkat: " + list.joinToString { "${it.version ?: it.type} baterai ${it.battery ?: it.batteryStatus}%" }.ifEmpty { "tidak ada" })
+                val d = list.filter { it.type != "SCALE" }.maxByOrNull { it.lastSync ?: 0 } ?: return@withContext null
+                p(ctx).edit().putInt("gh_batt", d.battery ?: -1).putLong("gh_sync", d.lastSync ?: 0)
+                    .putString("gh_dev", d.version ?: "Fitbit").apply()
+                d
+            } catch (e: Exception) { AppLog.d("🔗 Google Health error: ${e.message}"); cached(ctx) }
+        }
+    }
+
+    fun cached(ctx: Context): Device? {
+        val b = p(ctx).getInt("gh_batt", -1); val s = p(ctx).getLong("gh_sync", 0)
+        if (b < 0 && s == 0L) return null
+        return Device("TRACKER", b.takeIf { it >= 0 }, null, s.takeIf { it > 0 }, p(ctx).getString("gh_dev", null))
+    }
+
+    fun disconnect(ctx: Context) {
+        p(ctx).edit().putBoolean("gh_on", false).remove("gh_batt").remove("gh_sync").remove("gh_dev").remove("gh_need_login").apply()
+    }
+}

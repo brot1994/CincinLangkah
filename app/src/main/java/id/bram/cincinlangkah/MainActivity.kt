@@ -118,6 +118,20 @@ class MainActivity : AppCompatActivity() {
     }
     private var pendingSync: (() -> Unit)? = null
 
+    private val ghLogin = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val msg = GHealth.onResult(this, r.data)
+        toast("Google Health: $msg")
+        lifecycleScope.launch { GHealth.refreshDevices(this@MainActivity, 0); updateStatus(); ghStatus?.text = ghText() }
+    }
+    private var ghStatus: TextView? = null
+    private fun ghText(): String {
+        if (!GHealth.enabled(this)) return "Belum tersambung. Untuk baterai Fitbit & waktu sinkron terakhir."
+        if (GHealth.needLogin(this)) return "⚠ Perlu login ulang (izin mode uji Google berlaku 7 hari)."
+        val d = GHealth.cached(this) ?: return "Tersambung, menunggu data perangkat…"
+        val tf = SimpleDateFormat("d MMM HH:mm", Locale("id", "ID"))
+        return "✔ ${d.version ?: "Fitbit"} · baterai ${d.battery?.let { "$it%" } ?: "–"}" + (d.lastSync?.let { " · sinkron ${tf.format(Date(it))}" } ?: "")
+    }
+
     private val bandUi get() = BuildConfig.BAND_ONLY || Band.addr(this) != null
 
     private val exportDoc = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -297,8 +311,13 @@ class MainActivity : AppCompatActivity() {
         if (bat >= 0) parts += "💍 $bat%"
         val bb = prefs.getInt("band_batt", -1)
         if (bb >= 0 && Band.addr(this) != null) parts += "${BandIcon.TOKEN} $bb%"
-        // Fitbit: baterai tidak tersedia lewat Health Connect → tampilkan jam data terakhir yang masuk
-        if (fitbitLast > 0) parts += "${BandIcon.FITBIT} " + (if (System.currentTimeMillis() - fitbitLast < 20 * 3_600_000L) tf else df).format(Date(fitbitLast))
+        // Fitbit: baterai dari Google Health API (kalau tersambung); kalau tidak, jam data terakhir di Health Connect
+        val gh = GHealth.cached(this)
+        when {
+            GHealth.needLogin(this) -> parts += "${BandIcon.FITBIT} login ulang"
+            gh?.battery != null -> parts += "${BandIcon.FITBIT} ${gh.battery}%"
+            fitbitLast > 0 -> parts += "${BandIcon.FITBIT} " + (if (System.currentTimeMillis() - fitbitLast < 20 * 3_600_000L) tf else df).format(Date(fitbitLast))
+        }
         BandIcon.set(status, parts.joinToString("  ·  "))
     }
 
@@ -337,6 +356,8 @@ class MainActivity : AppCompatActivity() {
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.d("Data jam error: ${e.message}"); null }
             watch?.heart?.lastOrNull()?.tsMs?.let { if (it > fitbitLast) { fitbitLast = it; updateStatus() } }
+            if (GHealth.enabled(this@MainActivity)) try { GHealth.refreshDevices(this@MainActivity); updateStatus(); ghStatus?.text = ghText() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             val weekHc = HashMap<LocalDate, DoubleArray>()
             for (i in 0..6) { val wd = d.minusDays(i.toLong()); hcFor(wd)?.let { weekHc[wd] = it } }
             if (d == LocalDate.now()) try { Exercise.detect(this@MainActivity) }
@@ -862,6 +883,14 @@ class MainActivity : AppCompatActivity() {
         c7.addView(note(if (BuildConfig.BAND_ONLY) "Pindah ke Cincin Langkah: Ekspor di sini, lalu Impor berkasnya di Cincin Langkah."
             else "Pindahan dari Lige Pantau: Ekspor di Lige Pantau, lalu Impor berkasnya di sini. Data yang sudah ada tidak terhapus."))
         c7.addView(bk)
+        c7.addView(note("🔗 Google Health (Fitbit)"))
+        ghStatus = note(ghText()).also { c7.addView(it) }
+        val gr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, px(4)) }
+        gr.addView(smallButton("Sambungkan / login ulang") {
+            GHealth.connect(this, ghLogin) { m -> toast("Google Health: $m"); lifecycleScope.launch { GHealth.refreshDevices(this@MainActivity, 0); updateStatus(); ghStatus?.text = ghText() } }
+        })
+        gr.addView(smallButton("Putuskan") { GHealth.disconnect(this); ghStatus?.text = ghText(); updateStatus() })
+        c7.addView(gr)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tools.addView(smallButton("Catat HP") { lifecycleScope.launch { PhoneSteps.sample(this@MainActivity, "manual"); refresh() } })
         tools.addView(smallButton("Izinkan latar") { askBattery() })
