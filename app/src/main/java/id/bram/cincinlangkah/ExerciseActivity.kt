@@ -111,6 +111,7 @@ class ExerciseActivity : AppCompatActivity() {
         row("Langkah", steps?.let { "%,d".format(it).replace(',', '.') } ?: "–", steps?.let { "${it * 100 / goal.coerceAtLeast(1)}% dari target" })
         row("Detak (rata²)", avg?.let { "$it bpm" } ?: "–", null)
         row("Detak (maks)", mx?.let { "$it bpm" } ?: "–", null)
+        row("Cardio load", if (hr.isEmpty()) "–" else CardioLoad.fmt(CardioLoad.trimp(hr.filter { it.tsMs in start until end }, rest, zones.max, cfg.male)), "beban jantung (TRIMP)")
         row("Menit zona", "$zoneMin", "sedang ×1, berat & puncak ×2")
 
         if (hr.isEmpty()) return

@@ -257,7 +257,8 @@ class DetailActivity : AppCompatActivity() {
                 sub.text = if (d.sessions.isEmpty()) "belum ada olahraga" else "${d.sessions.size} sesi"
                 for (s in d.sessions) listRow(s.third, "${tf.format(Date(s.first))}–${tf.format(Date(s.second))} · ${(s.second - s.first) / 60_000} mnt", null) {
                     ExerciseActivity.open(this@DetailActivity, s.first, s.second, s.third)
-                }
+                }                }
+                try { cardioCard(CardioLoad.week(this, date)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             }
             else -> {
                 val v = d.vitals
@@ -492,6 +493,62 @@ class DetailActivity : AppCompatActivity() {
             box.addView(row)
         }
         listBox.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = px(10) })
+    }
+
+    /** kartu cardio load mingguan: progres terhadap target + batang 7 hari */
+    private fun cardioCard(w: CardioLoad.Week) {
+        val red = android.graphics.Color.parseColor("#F87171"); val col = android.graphics.Color.parseColor("#34D399")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(14), px(12), px(14), px(12))
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(pal.card) }
+        }
+        box.addView(TextView(this).apply { text = "❤️ Cardio load mingguan"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.fg) })
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(0, px(6), 0, 0)
+            addView(TextView(this@DetailActivity).apply { text = CardioLoad.fmt(w.load); textSize = 34f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.fg) })
+            addView(TextView(this@DetailActivity).apply {
+                text = if (w.lo != null) "  / target ${CardioLoad.fmt(w.lo)}–${CardioLoad.fmt(w.hi!!)}" else "  7 hari terakhir"
+                textSize = 14f; setTextColor(pal.muted); setPadding(0, 0, 0, px(7))
+            })
+        })
+        // bilah progres: zona target diarsir
+        if (w.lo != null && w.hi != null) {
+            val top = maxOf(w.hi * 1.25, w.load * 1.05)
+            val bar = android.widget.FrameLayout(this)
+            bar.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(5).toFloat(); setColor(pal.grid) } },
+                android.widget.FrameLayout.LayoutParams(MATCH_PARENT, px(10)))
+            bar.post {
+                val wpx = bar.width
+                bar.addView(View(this).apply { background = GradientDrawable().apply { setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(col, 70)) } },
+                    android.widget.FrameLayout.LayoutParams(((w.hi - w.lo) / top * wpx).toInt(), px(10)).apply { leftMargin = (w.lo / top * wpx).toInt() })
+                bar.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(5).toFloat(); setColor(if (w.load > w.hi) red else col) } },
+                    android.widget.FrameLayout.LayoutParams((w.load / top * wpx).toInt().coerceAtLeast(px(4)), px(10)))
+            }
+            box.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, px(10)).apply { topMargin = px(6) })
+        }
+        box.addView(TextView(this).apply {
+            text = w.status; textSize = 13f; setPadding(0, px(8), 0, px(8))
+            setTextColor(when { w.lo == null -> pal.muted; w.load > w.hi!! -> red; w.load < w.lo -> amber; else -> green })
+        })
+        // batang harian 7 hari
+        val mx = (w.days.mapNotNull { it.second }.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+        val bars = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        for ((dd, v) in w.days) bars.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            addView(TextView(this@DetailActivity).apply { text = v?.let { CardioLoad.fmt(it) } ?: "–"; textSize = 10.5f; setTextColor(pal.muted); gravity = Gravity.CENTER })
+            addView(View(this@DetailActivity).apply { background = GradientDrawable().apply { cornerRadius = px(4).toFloat(); setColor(if (dd == date) col else androidx.core.graphics.ColorUtils.setAlphaComponent(col, 140)) } },
+                LinearLayout.LayoutParams(px(16), (px(70) * ((v ?: 0.0) / mx)).toInt().coerceAtLeast(px(2))))
+            addView(TextView(this@DetailActivity).apply {
+                text = dd.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, id).take(3); textSize = 11f; setTextColor(pal.muted); gravity = Gravity.CENTER
+            })
+        }, LinearLayout.LayoutParams(0, px(105), 1f))
+        box.addView(bars)
+        box.addView(TextView(this).apply {
+            textSize = 11f; setTextColor(pal.muted); setPadding(0, px(8), 0, 0)
+            text = "Dihitung dari detak (Fitbit → gelang → cincin) dengan rumus TRIMP. Target = rata-rata 4 minggu × 0,8–1,3. " +
+                "Angka bisa sedikit beda dari Fitbit."
+        })
+        listBox.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8); bottomMargin = px(10) })
     }
 
     private fun stressStats(v: List<Int>) {
