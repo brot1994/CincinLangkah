@@ -539,7 +539,7 @@ class DetailActivity : AppCompatActivity() {
             addView(View(this@DetailActivity).apply { background = GradientDrawable().apply { cornerRadius = px(4).toFloat(); setColor(if (dd == date) col else androidx.core.graphics.ColorUtils.setAlphaComponent(col, 140)) } },
                 LinearLayout.LayoutParams(px(16), (px(70) * ((v ?: 0.0) / mx)).toInt().coerceAtLeast(px(2))))
             addView(TextView(this@DetailActivity).apply {
-                text = dd.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, id).take(3); textSize = 11f; setTextColor(pal.muted); gravity = Gravity.CENTER
+                text = dd.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale("id", "ID")).take(3); textSize = 11f; setTextColor(pal.muted); gravity = Gravity.CENTER
             })
         }, LinearLayout.LayoutParams(0, px(105), 1f))
         box.addView(bars)
