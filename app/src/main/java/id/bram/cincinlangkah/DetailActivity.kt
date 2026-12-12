@@ -257,7 +257,7 @@ class DetailActivity : AppCompatActivity() {
                 sub.text = if (d.sessions.isEmpty()) "belum ada olahraga" else "${d.sessions.size} sesi"
                 for (s in d.sessions) listRow(s.third, "${tf.format(Date(s.first))}–${tf.format(Date(s.second))} · ${(s.second - s.first) / 60_000} mnt", null) {
                     ExerciseActivity.open(this@DetailActivity, s.first, s.second, s.third)
-                }                }
+                }
                 try { cardioCard(CardioLoad.week(this, date)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             }
             else -> {
