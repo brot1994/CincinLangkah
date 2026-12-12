@@ -132,6 +132,13 @@ object Exercise {
         // sesi yang sudah direkam jam tidak perlu dideteksi ulang
         val watchS = try { WatchData.sessions(ctx, from, to) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        // sesi deteksi sendiri yang ternyata sudah direkam Fitbit/jam → hapus (pakai data Fitbit)
+        for (o in existing) if (watchS.any { it.start < o.end && it.end > o.start }) {
+            db.deleteExercise(o.start); AppLog.d("${emoji(o.type)} Olahraga ${t(o.start)} diganti data Fitbit/jam")
+        }
+        // Fitbit sedang dipakai (ada detak Fitbit 2 jam terakhir) → jangan tanya jenis olahraga, tunggu sesi dari Fitbit
+        val fitbitWorn = try { WatchData.heart(ctx, now - 2 * 3_600_000L, now).isNotEmpty() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
 
         // susun sesi
         data class Seg(var s: Int, var e: Int)
@@ -166,7 +173,7 @@ object Exercise {
             val e = Db.Exercise(st, en, chosen?.type ?: auto, auto, steps, chosen != null, notified)
             db.putExercise(e)
             if (olds.isEmpty()) AppLog.d("${emoji(auto)} Olahraga terdeteksi mulai ${t(st)} (tebakan: ${label(auto)})")
-            if (!isOngoing && !e.notified && !e.chosen) {
+            if (!isOngoing && !e.notified && !e.chosen && !fitbitWorn) {
                 notify(ctx, e)
                 db.putExercise(e.copy(notified = true))
             }

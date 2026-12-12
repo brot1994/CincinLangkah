@@ -22,6 +22,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.reflect.KClass
+import kotlin.math.roundToInt
 
 /**
  * Data jam (Huawei Watch lewat Health Sync) dan sumber lain di Health Connect:
@@ -96,6 +97,34 @@ object WatchData {
                 it.title?.takeIf { s -> s.isNotBlank() } ?: ty?.let { t -> Exercise.label(t) } ?: "Olahraga",
                 it.metadata.dataOrigin.packageName)
         }
+    }
+
+    class Totals(val kcal: Double?, val distM: Double?, val steps: Int?)
+
+    /** kalori aktif, jarak & langkah dalam rentang waktu (Fitbit diutamakan), dibagi proporsional bila catatan melewati batas */
+    suspend fun totals(ctx: Context, from: Long, to: Long): Totals {
+        if (!HcSteps.available(ctx)) return Totals(null, null, null)
+        val c = HealthConnectClient.getOrCreate(ctx)
+        val granted = c.permissionController.getGrantedPermissions()
+        val a = Instant.ofEpochMilli(from - 6 * 3_600_000L); val b = Instant.ofEpochMilli(to + 6 * 3_600_000L)
+        suspend fun <T : Record> rd(k: KClass<T>): List<T> = if (!granted.contains(HealthPermission.getReadPermission(k))) emptyList()
+            else try { readAll(c, k, a, b).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        fun <T : Record> pick(l: List<T>) = l.filter { isFitbit(it.metadata.dataOrigin.packageName) }.ifEmpty { l }
+        fun part(s: Instant, e: Instant, v: Double): Double {
+            val s0 = s.toEpochMilli(); val e0 = e.toEpochMilli()
+            val ov = minOf(e0, to) - maxOf(s0, from)
+            if (ov <= 0) return 0.0
+            return if (e0 <= s0) v else v * ov / (e0 - s0).toDouble()
+        }
+        val kc = pick(rd(ActiveCaloriesBurnedRecord::class))
+        val di = pick(rd(DistanceRecord::class))
+        val st = pick(rd(androidx.health.connect.client.records.StepsRecord::class))
+        return Totals(
+            kc.takeIf { it.isNotEmpty() }?.sumOf { part(it.startTime, it.endTime, it.energy.inKilocalories) },
+            di.takeIf { it.isNotEmpty() }?.sumOf { part(it.startTime, it.endTime, it.distance.inMeters) },
+            st.takeIf { it.isNotEmpty() }?.sumOf { part(it.startTime, it.endTime, it.count.toDouble()) }?.roundToInt(),
+        )
     }
 
     suspend fun heart(ctx: Context, from: Long, to: Long): List<Ycbt.HeartRec> {

@@ -255,7 +255,9 @@ class DetailActivity : AppCompatActivity() {
                 val mins = d.sessions.sumOf { ((it.second - it.first) / 60_000L).toInt() }
                 big.text = if (d.sessions.isEmpty()) "–" else "$mins mnt"
                 sub.text = if (d.sessions.isEmpty()) "belum ada olahraga" else "${d.sessions.size} sesi"
-                for (s in d.sessions) listRow(s.third, "${tf.format(Date(s.first))}–${tf.format(Date(s.second))} · ${(s.second - s.first) / 60_000} mnt", null)
+                for (s in d.sessions) listRow(s.third, "${tf.format(Date(s.first))}–${tf.format(Date(s.second))} · ${(s.second - s.first) / 60_000} mnt", null) {
+                    ExerciseActivity.open(this@DetailActivity, s.first, s.second, s.third)
+                }
             }
             else -> {
                 val v = d.vitals

@@ -608,6 +608,8 @@ class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
     var watch: List<Ycbt.HeartRec> = emptyList()
     var band: List<Ycbt.HeartRec> = emptyList()
     var dayStart = 0L
+    /** lebar rentang waktu (default 1 hari); untuk satu sesi olahraga diisi durasi sesi */
+    var spanMs = 86_400_000L
     var zones = HrZones(65, 170)
     override fun onDraw(c: Canvas) {
         val all = (pts + watch + band).filter { it.hr in 25..230 }
@@ -615,8 +617,9 @@ class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
         val top = px(8f); val bottom = height - px(22f)
         val lo = 30; val hi = max(zones.peak + 8, (all.maxOfOrNull { it.hr } ?: 0) + 5)
         fun yv(v: Int) = bottom - (bottom - top) * (v - lo) / (hi - lo).toFloat()
-        val day = 86_400_000f
+        val day = spanMs.toFloat()
         fun xt(t: Long) = right * ((t - dayStart) / day)
+        val isDay = spanMs >= 86_400_000L
         // garis zona titik-titik + label kanan
         val dot = Paint(Paint.ANTI_ALIAS_FLAG)
         val lines = listOf(lo to HrZones.COLORS[0], zones.moderate to HrZones.COLORS[1], zones.vigorous to HrZones.COLORS[2], zones.peak to HrZones.COLORS[3])
@@ -629,7 +632,7 @@ class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
         c.drawText("${zones.rest}", right + px(6f), yv(zones.rest) + px(4f), text)
         if (all.isEmpty()) { c.drawText("Belum ada data detak jantung", px(8f), (top + bottom) / 2, text); drawX(c, right); return }
         // batang rentang per 20 menit
-        val bucket = 20 * 60_000L
+        val bucket = if (isDay) 20 * 60_000L else max(60_000L, spanMs / 30)
         fill.color = Color.argb(if (pal.night) 70 else 55, 150, 150, 150)
         val bw = max(px(3f), right * bucket / day * 0.55f)
         for ((k, g) in all.groupBy { (it.tsMs - dayStart) / bucket }) {
@@ -641,11 +644,12 @@ class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
         // garis: rata-rata per 5 menit agar halus
         fun drawLine(list: List<Ycbt.HeartRec>, col: Int) {
             if (list.isEmpty()) return
-            val avg = list.groupBy { it.tsMs / 300_000L }.toSortedMap().map { (k, g) -> k * 300_000L + 150_000L to g.map { it.hr }.average() }
+            val step = if (isDay) 300_000L else max(20_000L, spanMs / 150)
+            val avg = list.groupBy { it.tsMs / step }.toSortedMap().map { (k, g) -> k * step + step / 2 to g.map { it.hr }.average() }
             val p = Path(); var prev = -1L
             for ((t, v) in avg) {
                 val x = xt(t); val y = bottom - (bottom - top) * ((v - lo) / (hi - lo)).toFloat()
-                if (prev < 0 || t - prev > 30 * 60_000L) p.moveTo(x, y) else p.lineTo(x, y); prev = t
+                if (prev < 0 || t - prev > (if (isDay) 30 * 60_000L else 5 * 60_000L)) p.moveTo(x, y) else p.lineTo(x, y); prev = t
             }
             line.color = col; line.strokeWidth = px(2f); line.strokeJoin = Paint.Join.ROUND; line.pathEffect = null
             c.drawPath(p, line)
@@ -656,6 +660,15 @@ class HeartZoneView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
         drawX(c, right)
     }
     private fun drawX(c: Canvas, right: Float) {
+        if (spanMs < 86_400_000L) {
+            val n = 4
+            for (i in 0..n) {
+                val t = dayStart + spanMs * i / n; val lbl = fmtTime(t); val w = text.measureText(lbl)
+                val x = right * i / n - when (i) { 0 -> 0f; n -> w; else -> w / 2 }
+                c.drawText(lbl, x, height - px(4f), text)
+            }
+            return
+        }
         for (h in listOf(0, 4, 8, 12, 16, 20)) {
             val x = right * h / 24f
             c.drawText("%02d".format(h), if (h == 0) 0f else x - px(7f), height - px(4f), text)

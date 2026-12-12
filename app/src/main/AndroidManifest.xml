@@ -56,6 +56,7 @@
         </activity>
 
         <activity android:name=".DetailActivity" android:exported="false" />
+        <activity android:name=".ExerciseActivity" android:exported="false" />
         <activity android:name=".ProgramActivity" android:exported="false" />
         <activity android:name=".ProbeActivity" android:exported="false" />
         <activity android:name=".CoachActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
