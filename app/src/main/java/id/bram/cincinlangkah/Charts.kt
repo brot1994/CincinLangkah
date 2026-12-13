@@ -102,13 +102,17 @@ class ActivityRingsView(ctx: Context, pal: Pal) : BaseChart(ctx, pal) {
     var kcal = 0f
     var steps = 0f
     var ex = 0f
+    val cardioColor = Color.parseColor("#FF4D6D")
+    /** cardio load mingguan terhadap batas bawah target (null = belum ada data) */
+    var cardio: Float? = null
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f
-        val sw = min(width, height) * 0.105f
+        val sw = min(width, height) * (if (cardio != null) 0.085f else 0.105f)
         val gap = sw * 0.28f
         val r0 = min(width, height) / 2f - sw / 2f - px(1f)
         val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = sw * 0.72f; textAlign = Paint.Align.CENTER }
-        listOf(Triple(kcal, kcalColor, "🔥"), Triple(steps, stepColor, "👟"), Triple(ex, exColor, "⏱")).forEachIndexed { i, (v, col, ic) ->
+        (listOf(Triple(kcal, kcalColor, "🔥"), Triple(steps, stepColor, "👟"), Triple(ex, exColor, "⏱")) +
+            listOfNotNull(cardio?.let { Triple(it, cardioColor, "❤") })).forEachIndexed { i, (v, col, ic) ->
             val r = r0 - i * (sw + gap)
             line.strokeWidth = sw; line.strokeCap = Paint.Cap.ROUND
             line.color = col; line.alpha = 55

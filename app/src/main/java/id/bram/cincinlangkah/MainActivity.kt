@@ -82,6 +82,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mKcal: Pair<TextView, TextView>
     private lateinit var mSteps: Pair<TextView, TextView>
     private lateinit var mEx: Pair<TextView, TextView>
+    private lateinit var mCardio: Pair<TextView, TextView>
+    private var cardioRow: View? = null
+    private var cardioJob: kotlinx.coroutines.Job? = null
     private lateinit var miniSleep: SleepView
     private lateinit var miniHeart: HeartView
     private lateinit var miniWeek: WeekView
@@ -411,6 +414,18 @@ class MainActivity : AppCompatActivity() {
         val goal = plan?.steps ?: prefs.getInt("goal", 10_000)
         val goalKcal = plan?.activeKcal ?: prefs.getInt("goal_kcal", 300)
         renderProgram(plan)
+        cardioJob?.cancel()
+        cardioJob = lifecycleScope.launch {
+            val w = try { CardioLoad.week(this@MainActivity, day.date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            if (w == null || w.dataDays == 0) { rings.cardio = null; cardioRow?.visibility = View.GONE }
+            else {
+                rings.cardio = (w.load / (w.lo ?: maxOf(w.load, 1.0))).toFloat()
+                cardioRow?.visibility = View.VISIBLE
+                setMetric(mCardio, CardioLoad.fmt(w.load), if (w.lo != null) "/${CardioLoad.fmt(w.lo)}–${CardioLoad.fmt(w.hi!!)}" else " 7 hari")
+                mCardio.second.setTextColor(when { w.lo == null -> pal.muted; w.load > w.hi!! -> Color.parseColor("#F87171"); w.load >= w.lo -> Color.parseColor("#2ECC71"); else -> pal.muted })
+            }
+            rings.invalidate()
+        }
         rings.kcal = (day.kcal / goalKcal).toFloat()
         rings.steps = (day.total / goal).toFloat()
         rings.invalidate()
@@ -675,8 +690,8 @@ class MainActivity : AppCompatActivity() {
         val hero = card(root, pad = 14)
         val heroTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         rings = ActivityRingsView(this, pal).apply {
-            hOverride = 150f
-            layoutParams = LinearLayout.LayoutParams(px(150), px(150))
+            hOverride = 160f
+            layoutParams = LinearLayout.LayoutParams(px(160), px(160))
         }
         heroTop.addView(rings)
         val heroRight = LinearLayout(this).apply {
@@ -687,6 +702,12 @@ class MainActivity : AppCompatActivity() {
         mKcal = metric(heroRight, rings.kcalColor, "Kalori")
         mSteps = metric(heroRight, rings.stepColor, "Langkah")
         mEx = metric(heroRight, rings.exColor, "Durasi olahraga")
+        val cBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setOnClickListener { DetailActivity.open(this@MainActivity, Metric.EXERCISE, date) }
+        }
+        mCardio = metric(cBox, rings.cardioColor, "Cardio load mingguan")
+        heroRight.addView(cBox); cardioRow = cBox
         heroTop.addView(heroRight)
         hero.addView(heroTop)
         statSrc = TextView(this).apply { textSize = 11.5f; setTextColor(pal.muted); setPadding(0, px(8), 0, 0); gravity = Gravity.CENTER }
