@@ -52,9 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var lastWatch: WatchData.Day? = null
     private var refreshJob: kotlinx.coroutines.Job? = null
 
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private val dp by lazy { resources.displayMetrics.density }
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -209,6 +207,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // ganti tema saat lewat jam 06:00 / 18:00
+        if (Look.nightNow() != night) { recreate(); return }
         autoRefresh.removeCallbacks(autoTick)
         autoRefresh.postDelayed(autoTick, 5 * 60_000L)
         val today = LocalDate.now()
@@ -973,6 +973,7 @@ class MainActivity : AppCompatActivity() {
             setOnRefreshListener { pullRefresh() }
         }
         setContentView(swipe)
+        Look.install(this, pal)
     }
 
     private fun tinted(color: Int?) = if (color == null) pal.card
@@ -993,14 +994,34 @@ class MainActivity : AppCompatActivity() {
 
     private class BigTile(val box: LinearLayout, val value: TextView, val sub: TextView)
 
+    /** latar kartu chip: pita warna 4dp di kiri, sudut kanan membulat */
+    private fun chipCard(color: Int): android.graphics.drawable.Drawable {
+        val r = px(16).toFloat()
+        val radii = floatArrayOf(px(4).toFloat(), px(4).toFloat(), r, r, r, r, px(4).toFloat(), px(4).toFloat())
+        val strip = GradientDrawable().apply { cornerRadii = radii; setColor(color) }
+        val body = GradientDrawable().apply { cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f); setColor(pal.card)
+            if (!night) setStroke(px(1), pal.grid) }
+        return android.graphics.drawable.LayerDrawable(arrayOf(strip, body)).apply { setLayerInset(1, px(4), 0, 0, 0) }
+    }
+
+    /** label kecil berwarna (chip) */
+    private fun chip(label: String, color: Int) = TextView(this).apply {
+        BandIcon.set(this, label); textSize = 11f; setTextColor(if (night) androidx.core.graphics.ColorUtils.blendARGB(color, Color.WHITE, 0.35f) else color)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(px(8), px(2), px(8), px(3))
+        background = GradientDrawable().apply { cornerRadius = px(10).toFloat()
+            setColor(androidx.core.graphics.ColorUtils.blendARGB(pal.card, color, if (night) 0.22f else 0.13f)) }
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = px(6) }
+    }
+
     private fun bigTile(row: LinearLayout, label: String, color: Int, last: Boolean = false): BigTile {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(12), px(10), px(12), px(10))
-            background = GradientDrawable().apply { cornerRadius = px(20).toFloat(); setColor(tinted(color)) }
-            layoutParams = LinearLayout.LayoutParams(0, px(118), 1f).apply { if (!last) marginEnd = px(10) }
+            setPadding(px(14), px(10), px(12), px(10))
+            background = chipCard(color)
+            layoutParams = LinearLayout.LayoutParams(0, px(124), 1f).apply { if (!last) marginEnd = px(10) }
         }
-        box.addView(TextView(this).apply { text = label; textSize = 12f; setTextColor(color); typeface = Typeface.DEFAULT_BOLD })
+        box.addView(chip(label, color))
         val v = TextView(this).apply { textSize = 21f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
         val sub = TextView(this).apply { textSize = 11f; setTextColor(pal.muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         box.addView(v); box.addView(sub)
@@ -1012,7 +1033,7 @@ class MainActivity : AppCompatActivity() {
     private fun metric(parent: LinearLayout, color: Int, label: String): Pair<TextView, TextView> {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         top.addView(TextView(this).apply { text = "● "; textSize = 12f; setTextColor(color); setPadding(0, 0, 0, px(5)) })
-        val v = TextView(this).apply { textSize = 24f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; includeFontPadding = false }
+        val v = TextView(this).apply { textSize = 26f; setTextColor(pal.fg); typeface = Look.light(this@MainActivity); includeFontPadding = false }
         val g = TextView(this).apply { textSize = 12f; setTextColor(pal.muted); typeface = Typeface.DEFAULT_BOLD; setPadding(px(3), 0, 0, px(2)) }
         top.addView(v); top.addView(g)
         parent.addView(top)
@@ -1036,11 +1057,11 @@ class MainActivity : AppCompatActivity() {
     private fun tile(row: LinearLayout, label: String, color: Int, last: Boolean = false): Tile {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(10), px(8), px(10), px(8))
-            background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(tinted(color)) }
+            setPadding(px(10), px(8), px(8), px(8))
+            background = chipCard(color)
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (!last) marginEnd = px(8) }
         }
-        box.addView(TextView(this).apply { text = label; textSize = 11f; setTextColor(color); typeface = Typeface.DEFAULT_BOLD })
+        box.addView(chip(label, color).apply { textSize = 10f; setPadding(px(6), px(1), px(6), px(2)) })
         val v = TextView(this).apply { textSize = 17f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
         val sub = TextView(this).apply { textSize = 10f; setTextColor(pal.muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         val sp = SparkView(this, pal).apply { this.color = color; hOverride = 20f }

@@ -53,9 +53,7 @@ class ProgramActivity : AppCompatActivity() {
     }
 
     private val ID = Locale("id", "ID")
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private val dp by lazy { resources.displayMetrics.density }
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -85,6 +83,7 @@ class ProgramActivity : AppCompatActivity() {
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(content)
         setContentView(ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) })
+        Look.install(this, pal)
     }
 
     override fun onResume() { super.onResume(); load() }

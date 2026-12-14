@@ -42,9 +42,7 @@ class DetailActivity : AppCompatActivity() {
     private var mode = 0 // 0 hari, 1 minggu, 2 bulan
     private var job: Job? = null
 
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private fun px(v: Int) = (v * resources.displayMetrics.density).roundToInt()
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
@@ -131,6 +129,8 @@ class DetailActivity : AppCompatActivity() {
         root.addView(listBox)
 
         setContentView(ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) })
+
+        Look.install(this, pal)
     }
 
     private fun circleBtn(t: String, onClick: () -> Unit) = TextView(this).apply {

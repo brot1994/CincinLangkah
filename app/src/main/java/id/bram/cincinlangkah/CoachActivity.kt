@@ -40,9 +40,7 @@ class CoachActivity : AppCompatActivity() {
         private var aiStart = 0L
     }
 
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private val dp by lazy { resources.displayMetrics.density }
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -70,6 +68,7 @@ class CoachActivity : AppCompatActivity() {
         content.addView(note("Menghitung… (pertama kali bisa agak lama, membaca 4 minggu data)"))
         scroll = ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) }
         setContentView(scroll)
+        Look.install(this, pal)
         if (chatDate != LocalDate.now()) { chat.clear(); chatDate = LocalDate.now() }
     }
 

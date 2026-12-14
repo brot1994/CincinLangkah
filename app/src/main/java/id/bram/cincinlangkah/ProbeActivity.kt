@@ -57,7 +57,7 @@ class ProbeActivity : AppCompatActivity() {
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 
-    private val night by lazy { (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private val dp by lazy { resources.displayMetrics.density }
     private fun px(v: Int) = (v * dp).roundToInt()
@@ -97,6 +97,7 @@ class ProbeActivity : AppCompatActivity() {
         logView = TextView(this).apply { textSize = 10.5f; typeface = Typeface.MONOSPACE; setTextColor(pal.muted); setTextIsSelectable(true); setPadding(0, px(10), 0, 0) }
         root.addView(logView)
         setContentView(ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) })
+        Look.install(this, pal)
     }
 
     override fun onDestroy() { stopScan(); gatt?.close(); gatt = null; super.onDestroy() }

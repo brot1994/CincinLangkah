@@ -35,9 +35,7 @@ class ExerciseActivity : AppCompatActivity() {
         }
     }
 
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    private val night by lazy { Look.nightNow() }
     private val pal by lazy { Pal(night) }
     private fun px(v: Int) = (v * resources.displayMetrics.density).roundToInt()
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
@@ -64,6 +62,7 @@ class ExerciseActivity : AppCompatActivity() {
             text = "$dayTxt · ${Instant.ofEpochMilli(start).atZone(z).format(tm)}–${Instant.ofEpochMilli(end).atZone(z).format(tm)}"
         })
         setContentView(ScrollView(this).apply { addView(root); setBackgroundColor(pal.bg) })
+        Look.install(this, pal)
         lifecycleScope.launch { load(day) }
     }
 

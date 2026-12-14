@@ -23,14 +23,14 @@ class Pal(val night: Boolean) {
     private val v = BuildConfig.BAND_ONLY
     private fun c(classicNight: String, classicDay: String, vividNight: String, vividDay: String) =
         Color.parseColor(if (v) (if (night) vividNight else vividDay) else (if (night) classicNight else classicDay))
-    val bg = c("#0F1513", "#F3F6F5", "#0B1030", "#F2F5FF")
-    val card = c("#18211E", "#FFFFFF", "#161E4A", "#FFFFFF")
-    val fg = c("#E8ECEA", "#17201C", "#F4F6FF", "#121838")
-    val muted = c("#93A39C", "#66736E", "#A8B3E6", "#5B6390")
-    val grid = c("#2A3531", "#E3E9E6", "#283468", "#E1E6FA")
+    val bg = c("#0B1411", "#F7F1E8", "#0B1030", "#F2F5FF")
+    val card = c("#14211C", "#FFFFFF", "#161E4A", "#FFFFFF")
+    val fg = c("#EDEFE9", "#2B211A", "#F4F6FF", "#121838")
+    val muted = c("#8FA39A", "#8C7A6B", "#A8B3E6", "#5B6390")
+    val grid = c("#22342C", "#EADFCF", "#283468", "#E1E6FA")
     val ring = c("#3CC79A", "#1E8E6E", "#00F0B5", "#00B386")    // cincin / warna utama
     val phone = c("#6FA8FF", "#2F6FDB", "#4DA8FF", "#2979FF")   // HP
-    val track = c("#253430", "#DCEFE8", "#22306A", "#DDE6FF")
+    val track = c("#1F3029", "#EFE4D3", "#22306A", "#DDE6FF")
     val heart = c("#FF7A8A", "#E0475B", "#FF4D7A", "#FF1F5A")
     val deep = c("#7C6CF0", "#5B48D6", "#7F5BFF", "#6A3DFF")
     val light = c("#A99BFF", "#9C8CF5", "#B7A4FF", "#A48BFF")
@@ -47,7 +47,7 @@ class Pal(val night: Boolean) {
 abstract class BaseChart(ctx: Context, protected val pal: Pal) : View(ctx) {
     protected val d = ctx.resources.displayMetrics.density
     protected fun px(v: Float) = v * d
-    protected val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.muted; textSize = px(11f) }
+    protected val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.muted; textSize = px(11f); typeface = Look.regular(ctx) }
     protected val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     protected val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     abstract val hDp: Float
