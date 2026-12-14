@@ -374,7 +374,9 @@ object WatchData {
         // Diukur saat tidur, jadi rentang dimulai jam 18:00 hari sebelumnya.
         val ghFrom = from - 6 * 3_600_000L
         if (spo2.isEmpty()) spo2 = try { GHealth.vitals(ctx, "spo2", ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
-        if (hrv.isEmpty()) hrv = try { GHealth.vitals(ctx, "hrv", ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        // HRV: Health Connect hanya berisi 1 angka rangkuman semalam → utamakan data rinci Google Health
+        val ghHrv = try { GHealth.vitals(ctx, "hrv", ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        if (ghHrv.size > hrv.size) hrv = ghHrv
         try { extra(ctx, date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
 
         val msg = "⌚ Health Connect $date: HR ${heart.size} titik, tidur ${sleep.sumOf { it.durSec } / 60} mnt, " +
