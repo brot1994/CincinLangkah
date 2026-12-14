@@ -23,14 +23,14 @@ class Pal(val night: Boolean) {
     private val v = BuildConfig.BAND_ONLY
     private fun c(classicNight: String, classicDay: String, vividNight: String, vividDay: String) =
         Color.parseColor(if (v) (if (night) vividNight else vividDay) else (if (night) classicNight else classicDay))
-    val bg = c("#0B1411", "#F7F1E8", "#0B1030", "#F2F5FF")
-    val card = c("#14211C", "#FFFFFF", "#161E4A", "#FFFFFF")
-    val fg = c("#EDEFE9", "#2B211A", "#F4F6FF", "#121838")
-    val muted = c("#8FA39A", "#8C7A6B", "#A8B3E6", "#5B6390")
-    val grid = c("#22342C", "#EADFCF", "#283468", "#E1E6FA")
+    val bg = c("#07142B", "#F7F1E8", "#0B1030", "#F2F5FF")
+    val card = c("#0E2142", "#FFFFFF", "#161E4A", "#FFFFFF")
+    val fg = c("#EEF4FF", "#2B211A", "#F4F6FF", "#121838")
+    val muted = c("#8BA3C7", "#8C7A6B", "#A8B3E6", "#5B6390")
+    val grid = c("#1B3158", "#EADFCF", "#283468", "#E1E6FA")
     val ring = c("#3CC79A", "#1E8E6E", "#00F0B5", "#00B386")    // cincin / warna utama
     val phone = c("#6FA8FF", "#2F6FDB", "#4DA8FF", "#2979FF")   // HP
-    val track = c("#1F3029", "#EFE4D3", "#22306A", "#DDE6FF")
+    val track = c("#142A50", "#EFE4D3", "#22306A", "#DDE6FF")
     val heart = c("#FF7A8A", "#E0475B", "#FF4D7A", "#FF1F5A")
     val deep = c("#7C6CF0", "#5B48D6", "#7F5BFF", "#6A3DFF")
     val light = c("#A99BFF", "#9C8CF5", "#B7A4FF", "#A48BFF")
