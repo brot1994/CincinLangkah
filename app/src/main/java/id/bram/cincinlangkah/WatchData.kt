@@ -367,9 +367,14 @@ object WatchData {
         val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val heart = heart(ctx, from, to)
         val sleep = sleep(ctx, date)
-        val spo2 = spo2(ctx, from, to)
+        var spo2 = spo2(ctx, from, to)
         val sess = sessions(ctx, from, to)
-        val hrv = try { hrv(ctx, from, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        var hrv = try { hrv(ctx, from, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        // Fitbit belum/tidak menulis SpO₂/HRV ke Health Connect → ambil langsung dari Google Health API.
+        // Diukur saat tidur, jadi rentang dimulai jam 18:00 hari sebelumnya.
+        val ghFrom = from - 6 * 3_600_000L
+        if (spo2.isEmpty()) spo2 = try { GHealth.vitals(ctx, "spo2", ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        if (hrv.isEmpty()) hrv = try { GHealth.vitals(ctx, "hrv", ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
         try { extra(ctx, date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
 
         val msg = "⌚ Health Connect $date: HR ${heart.size} titik, tidur ${sleep.sumOf { it.durSec } / 60} mnt, " +

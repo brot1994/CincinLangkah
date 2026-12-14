@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.resume
@@ -104,6 +105,70 @@ object GHealth {
                 d
             } catch (e: Exception) { AppLog.d("🔗 Google Health error: ${e.message}"); cached(ctx) }
         }
+    }
+
+    private val vitalCache = HashMap<String, kotlin.Pair<Long, List<Ycbt.Vital>>>()
+    private val loggedRaw = HashSet<String>()
+
+    /** cari angka di objek JSON (rekursif) yang namanya cocok */
+    private fun findNum(o: Any?, keyOk: (String) -> Boolean): Double? {
+        when (o) {
+            is JSONObject -> {
+                for (k in o.keys()) { val v = o.opt(k); if (v is Number && keyOk(k)) return v.toDouble() }
+                for (k in o.keys()) findNum(o.opt(k), keyOk)?.let { return it }
+            }
+            is org.json.JSONArray -> for (i in 0 until o.length()) findNum(o.opt(i), keyOk)?.let { return it }
+        }
+        return null
+    }
+    private fun findTime(o: Any?): Long? {
+        when (o) {
+            is JSONObject -> {
+                for (k in listOf("physicalTime", "startTime", "time")) o.optString(k).takeIf { it.isNotEmpty() }?.let { s -> parseTime(s)?.let { return it } }
+                for (k in o.keys()) findTime(o.opt(k))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * SpO₂ / HRV dari Google Health API (Fitbit tidak selalu menulisnya ke Health Connect).
+     * kind: "spo2" → oxygen-saturation, "hrv" → heart-rate-variability. Hasil disimpan 15 menit.
+     */
+    suspend fun vitals(ctx: Context, kind: String, from: Long, to: Long): List<Ycbt.Vital> {
+        if (!enabled(ctx) || needLogin(ctx)) return emptyList()
+        val key = "$kind@$from"
+        val now = System.currentTimeMillis()
+        synchronized(vitalCache) { vitalCache[key]?.let { (t, l) -> if (now - t < 15 * 60_000L || to < now - 86_400_000L) return l } }
+        val tok = token(ctx) ?: return emptyList()
+        val type = if (kind == "spo2") "oxygen-saturation" else "heart-rate-variability"
+        val out = withContext(Dispatchers.IO) {
+            val res = ArrayList<Ycbt.Vital>()
+            try {
+                var page: String? = null; var n = 0
+                do {
+                    val url = "$BASE/users/me/dataTypes/$type/dataPoints?startTime=" +
+                        java.time.Instant.ofEpochMilli(from) + "&endTime=" + java.time.Instant.ofEpochMilli(to) + "&pageSize=1000" +
+                        (page?.let { "&pageToken=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
+                    val (code, body) = get(url, tok)
+                    if (code !in 200..299) { AppLog.d("🔗 Google Health $type: HTTP $code ${body.take(200)}"); break }
+                    val js = JSONObject(body)
+                    val arr = js.optJSONArray("dataPoints")
+                    if (arr != null && arr.length() > 0 && loggedRaw.add(type)) AppLog.d("🔗 Google Health $type contoh: ${arr.getJSONObject(0).toString().take(300)}")
+                    for (i in 0 until (arr?.length() ?: 0)) {
+                        val o = arr!!.getJSONObject(i)
+                        val t = findTime(o) ?: continue
+                        val v = if (kind == "spo2") findNum(o) { it.equals("percentage", true) || it.contains("percent", true) }
+                                else findNum(o) { it.contains("rmssd", true) || it.contains("millis", true) || it.contains("Milliseconds") }
+                        if (v != null && v > 0) res += Ycbt.Vital(t, kind, v.roundToInt())
+                    }
+                    page = js.optString("nextPageToken").takeIf { it.isNotEmpty() }
+                } while (page != null && ++n < 10)
+            } catch (e: Exception) { AppLog.d("🔗 Google Health $type error: ${e.message}") }
+            res
+        }
+        synchronized(vitalCache) { vitalCache[key] = now to out }
+        return out
     }
 
     fun cached(ctx: Context): Device? {
