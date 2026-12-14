@@ -429,8 +429,8 @@ class MainActivity : AppCompatActivity() {
         rings.kcal = (day.kcal / goalKcal).toFloat()
         rings.steps = (day.total / goal).toFloat()
         rings.invalidate()
-        setMetric(mKcal, day.kcal.roundToInt().toString(), "/$goalKcal kkal")
-        setMetric(mSteps, fmtN(day.total), "/${fmtN(goal.toDouble())} langkah")
+        setGoalMetric(mKcal, day.kcal, goalKcal.toDouble(), "kkal")
+        setGoalMetric(mSteps, day.total, goal.toDouble(), "langkah")
         val ringT = day.ring.sum(); val phoneT = day.phoneBest.sum()
         BandIcon.set(statSrc, "%.2f km".format(Locale("id", "ID"), day.distKm) + (if (!RingBridge.hasRing(this) || ringT < 0.5) "" else "   ·   💍 ${fmtN(ringT)}") + "   ·   📱 ${fmtN(phoneT)}" +
             (day.watch?.let { "   ·   ${BandIcon.FITBIT} ${fmtN(it.sum())}" } ?: "") + (day.band?.let { "   ·   ${BandIcon.TOKEN} ${fmtN(it.sum())}" } ?: ""))
@@ -515,7 +515,7 @@ class MainActivity : AppCompatActivity() {
             tEx.value.text = if (all.isEmpty()) "–" else "$mins menit"
             val goalEx = Program.today(this, day.date)?.exMin ?: prefs.getInt("goal_ex", 30)
             rings.ex = mins.toFloat() / goalEx; rings.invalidate()
-            setMetric(mEx, "$mins", "/$goalEx mnt")
+            setGoalMetric(mEx, mins.toDouble(), goalEx.toDouble(), "mnt")
             tEx.sub.text = if (all.isEmpty()) "belum ada hari ini"
                 else all.maxBy { it.first }.let { "${it.third} · ${SimpleDateFormat("HH:mm", Locale.US).format(Date(it.first))}" } +
                     if (all.size > 1) " (+${all.size - 1})" else ""
@@ -1021,7 +1021,20 @@ class MainActivity : AppCompatActivity() {
         return v to g
     }
 
-    private fun setMetric(m: Pair<TextView, TextView>, value: String, goal: String) { m.first.text = value; m.second.text = goal }
+    private fun setMetric(m: Pair<TextView, TextView>, value: String, goal: String) { m.first.text = value; m.second.text = goal; m.second.setTextColor(pal.muted) }
+
+    /** angka /target; kalau lewat target tampilkan ✓ dan kelebihannya (hijau) */
+    private fun setGoalMetric(m: Pair<TextView, TextView>, v: Double, goal: Double, unit: String) {
+        m.first.text = fmtN(v)
+        if (goal > 0 && v >= goal) {
+            val over = v - goal
+            m.second.text = "/${fmtN(goal)} $unit ✓" + (if (over >= 1) " +${fmtN(over)}" else "")
+            m.second.setTextColor(Color.parseColor("#2ECC71"))
+        } else {
+            m.second.text = "/${fmtN(goal)} $unit"
+            m.second.setTextColor(pal.muted)
+        }
+    }
 
     private fun heroLine(parent: LinearLayout) = TextView(this).apply {
         textSize = 14f; setTextColor(pal.fg); setPadding(0, px(3), 0, 0); maxLines = 1
