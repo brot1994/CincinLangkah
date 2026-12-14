@@ -327,8 +327,20 @@ object WatchData {
         val resp = rd(RespiratoryRateRecord::class).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
         val vo2 = rd(Vo2MaxRecord::class).filter { isVitalSrc(ctx, it.metadata.dataOrigin.packageName) }
         val fl = rd(FloorsClimbedRecord::class).filter(::fb)
+        // Kalori aktif Fitbit di Health Connect kadang tidak lengkap (mis. olahraga belum terhitung),
+        // jadi bandingkan juga dengan: kalori total − BMR untuk rentang yang sudah tercakup. Ambil yang lebih besar.
+        val actSum = act.takeIf { it.isNotEmpty() }?.sumOf { it.energy.inKilocalories }
+        val fromTotal = tot.takeIf { it.isNotEmpty() }?.let { l ->
+            val cfg = Program.cfg(ctx)
+            val w = Db.get(ctx).latestWeight(to.toEpochMilli())?.second ?: cfg.w0
+            val bmrDay = Program.bmr(w, cfg.heightCm, Program.age(cfg.birth, date), cfg.male)
+            val coverEnd = minOf(l.maxOf { it.endTime.toEpochMilli() }, to.toEpochMilli(), System.currentTimeMillis())
+            val coveredMin = (coverEnd - from.toEpochMilli()) / 60_000.0
+            (l.sumOf { it.energy.inKilocalories } - bmrDay * coveredMin / 1440.0).takeIf { it > 0 }
+        }
+        val activeBest = listOfNotNull(actSum, fromTotal).maxOrNull()
         val e = Extra(
-            act.takeIf { it.isNotEmpty() }?.sumOf { it.energy.inKilocalories },
+            activeBest,
             tot.takeIf { it.isNotEmpty() }?.sumOf { it.energy.inKilocalories },
             dist.takeIf { it.isNotEmpty() }?.sumOf { it.distance.inMeters },
             rhr.maxByOrNull { it.time }?.beatsPerMinute?.toInt(),
@@ -337,7 +349,7 @@ object WatchData {
             fl.takeIf { it.isNotEmpty() }?.sumOf { it.floors }?.toInt(),
         )
         synchronized(extraByDate) { extraByDate[date] = e }
-        val msg = "⌚ Fitbit $date: kalori aktif ${e.activeKcal?.toInt() ?: "-"}, total ${e.totalKcal?.toInt() ?: "-"} kkal, " +
+        val msg = "⌚ Fitbit $date: kalori aktif ${e.activeKcal?.toInt() ?: "-"} (catatan aktif ${actSum?.toInt() ?: "-"}, total−BMR ${fromTotal?.toInt() ?: "-"}), total ${e.totalKcal?.toInt() ?: "-"} kkal, " +
             "jarak ${e.distM?.let { "%.2f km".format(it / 1000) } ?: "-"}, detak istirahat ${e.restingHr ?: "-"}, napas ${e.resp?.let { "%.1f".format(it) } ?: "-"}, " +
             "VO₂max ${e.vo2?.let { "%.0f".format(it) } ?: "-"}, lantai ${e.floors ?: "-"}"
         if (lastExtraLog[date] != msg) { lastExtraLog[date] = msg; AppLog.d(msg) }
