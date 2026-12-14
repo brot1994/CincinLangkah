@@ -327,6 +327,12 @@ class MainActivity : AppCompatActivity() {
         val parts = ArrayList<String>()
         if (err != null) parts += err
         fun t(ms: Long) = (if (System.currentTimeMillis() - ms < 20 * 3_600_000L) tf else df).format(Date(ms))
+        // Fitbit: jam sinkron terakhir (Google Health) atau data terbaru di Health Connect, + baterai
+        val gh = GHealth.cached(this)
+        val fbT = maxOf(gh?.lastSync ?: 0L, fitbitLast)
+        if (GHealth.needLogin(this)) parts += "${BandIcon.FITBIT} login ulang"
+        else if (fbT > 0 || gh?.battery != null)
+            parts += "${BandIcon.FITBIT} " + (if (fbT > 0) t(fbT) else "") + (gh?.battery?.let { (if (fbT > 0) " " else "") + "$it%" } ?: "")
         // cincin/gelang: jam sinkron terakhir + baterai
         val last = prefs.getLong("last_sync", 0)
         val bat = prefs.getInt("baterai", -1)
@@ -334,12 +340,6 @@ class MainActivity : AppCompatActivity() {
             parts += "💍 " + (if (last == 0L) "belum sinkron" else t(last)) + (if (bat >= 0) " $bat%" else "")
         val bb = prefs.getInt("band_batt", -1)
         if (bb >= 0 && Band.addr(this) != null) parts += "${BandIcon.TOKEN} $bb%"
-        // Fitbit: jam sinkron terakhir (Google Health) atau data terbaru di Health Connect, + baterai
-        val gh = GHealth.cached(this)
-        val fbT = maxOf(gh?.lastSync ?: 0L, fitbitLast)
-        if (GHealth.needLogin(this)) parts += "${BandIcon.FITBIT} login ulang"
-        else if (fbT > 0 || gh?.battery != null)
-            parts += "${BandIcon.FITBIT} " + (if (fbT > 0) t(fbT) else "") + (gh?.battery?.let { (if (fbT > 0) " " else "") + "$it%" } ?: "")
         BandIcon.set(status, parts.joinToString("  ·  "))
     }
 
