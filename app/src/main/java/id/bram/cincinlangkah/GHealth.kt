@@ -147,11 +147,14 @@ object GHealth {
             try {
                 var page: String? = null; var n = 0
                 do {
-                    val url = "$BASE/users/me/dataTypes/$type/dataPoints?startTime=" +
-                        java.time.Instant.ofEpochMilli(from) + "&endTime=" + java.time.Instant.ofEpochMilli(to) + "&pageSize=1000" +
+                    // filter gaya AIP-160: {tipe_snake}.sample_time.physical_time
+                    val f = type.replace('-', '_') + ".sample_time.physical_time"
+                    val sec = { ms: Long -> java.time.Instant.ofEpochMilli(ms / 1000 * 1000).toString() }
+                    val filter = "$f >= \"${sec(from)}\" AND $f < \"${sec(to)}\""
+                    val url = "$BASE/users/me/dataTypes/$type/dataPoints?filter=" + java.net.URLEncoder.encode(filter, "UTF-8").replace("+", "%20") +
                         (page?.let { "&pageToken=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = get(url, tok)
-                    if (code !in 200..299) { AppLog.d("🔗 Google Health $type: HTTP $code ${body.take(200)}"); break }
+                    if (code !in 200..299) { AppLog.d("🔗 Google Health $type: HTTP $code ${body.replace(Regex("\\s+"), " ").take(300)}"); break }
                     val js = JSONObject(body)
                     val arr = js.optJSONArray("dataPoints")
                     if (arr != null && arr.length() > 0 && loggedRaw.add(type)) AppLog.d("🔗 Google Health $type contoh: ${arr.getJSONObject(0).toString().take(300)}")
@@ -168,6 +171,7 @@ object GHealth {
             res
         }
         synchronized(vitalCache) { vitalCache[key] = now to out }
+        AppLog.d("🔗 Google Health $type: ${out.size} titik" + (if (out.isNotEmpty()) " (rata² ${out.map { it.v1 }.average().roundToInt()})" else ""))
         return out
     }
 
