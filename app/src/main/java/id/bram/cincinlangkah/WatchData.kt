@@ -357,6 +357,16 @@ object WatchData {
     }
     private val lastExtraLog = HashMap<LocalDate, String>()
 
+    /** SpO₂ / HRV Fitbit untuk satu hari (termasuk tidur malam sebelumnya): Health Connect, dilengkapi Google Health */
+    suspend fun vitalsFitbit(ctx: Context, kind: String, from: Long, to: Long): List<Ycbt.Vital> {
+        val ghFrom = from - 6 * 3_600_000L
+        var hc = emptyList<Ycbt.Vital>()
+        try { hc = if (kind == "spo2") spo2(ctx, ghFrom, to) else hrv(ctx, ghFrom, to) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+        val gh = try { GHealth.vitals(ctx, kind, ghFrom, to) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        return if (gh.size > hc.size) gh else hc
+    }
+
     suspend fun load(ctx: Context, date: LocalDate): Day? {
         if (!granted(ctx)) {
             if (!warnedPerm) { warnedPerm = true; AppLog.d("⌚ Health Connect: izin baca detak/tidur/SpO₂ belum diberikan ke aplikasi ini") }

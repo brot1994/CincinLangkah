@@ -69,7 +69,7 @@ object Daily {
         var wSess = emptyList<WatchData.Session>()
         if (m == Metric.HEART || m == Metric.EXERCISE) safe { wHr = WatchData.heart(ctx, from, to) }
         if (m == Metric.SLEEP) safe { wSleep = WatchData.sleep(ctx, d) }
-        if (m == Metric.SPO2) safe { wSpo2 = WatchData.spo2(ctx, from, to) }
+        if (m == Metric.SPO2 || m == Metric.HRV) safe { wSpo2 = WatchData.vitalsFitbit(ctx, if (m == Metric.SPO2) "spo2" else "hrv", from, to) }
         if (m == Metric.EXERCISE || m == Metric.KCAL) safe { wSess = WatchData.sessions(ctx, from, to) }
 
         fun asleep(l: List<Ycbt.SleepSeg>) = l.filter { it.stage in 1..3 }.sumOf { it.durSec }
@@ -78,7 +78,7 @@ object Daily {
             Metric.SPO2 -> (rep.spo2 + wSpo2).sortedBy { it.tsMs }
             Metric.BP -> (rep.bp + withContext(Dispatchers.IO) {
                 Db.get(ctx).vitals("bpcuff", from, to) + BpCal.estimates(ctx, from, to) }).sortedBy { it.tsMs }
-            Metric.HRV -> rep.hrv; Metric.RESP -> rep.resp
+            Metric.HRV -> (rep.hrv + wSpo2).sortedBy { it.tsMs }; Metric.RESP -> rep.resp
             Metric.STRESS -> withContext(Dispatchers.IO) { Db.get(ctx).vitals("stress", from, to) }
             else -> emptyList()
         }
@@ -135,7 +135,7 @@ object Daily {
             Metric.SPO2, Metric.HRV, Metric.RESP, Metric.STRESS -> {
                 val kind = when (m) { Metric.SPO2 -> "spo2"; Metric.HRV -> "hrv"; Metric.STRESS -> "stress"; else -> "resp" }
                 var list = withContext(Dispatchers.IO) { db.vitals(kind, from, to) }
-                if (m == Metric.SPO2) safe { list = list + WatchData.spo2(ctx, from, to) }
+                if (m == Metric.SPO2 || m == Metric.HRV) safe { list = list + WatchData.vitalsFitbit(ctx, kind, from, to) }
                 val v = list.map { it.v1.toDouble() }
                 if (v.isEmpty()) DayVal(d, null) else DayVal(d, v.average(), v.min(), v.max())
             }
