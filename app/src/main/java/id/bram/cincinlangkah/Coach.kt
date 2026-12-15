@@ -67,9 +67,9 @@ object Coach {
         val today = LocalDate.now()
         // simpan hanya malam yang sudah ≥2 hari lewat (data cincin/jam bisa telat masuk)
         val final = d.isBefore(today.minusDays(1))
-        if (final) prefs(ctx).getString("n_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
+        if (final) prefs(ctx).getString("n2_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
         val n = compute(ctx, d)
-        if (final) prefs(ctx).edit().putString("n_$d", n.json()).apply()
+        if (final) prefs(ctx).edit().putString("n2_$d", n.json()).apply()
         return n
     }
 
@@ -100,8 +100,13 @@ object Coach {
         }
         val from = bed ?: ms(d.minusDays(1), 22)
         val to = wake ?: ms(d, 7)
-        val hrv = withContext(Dispatchers.IO) { db.vitals("hrv", from, to) }.map { it.v1 }.filter { it in 5..250 }
-        val resp = withContext(Dispatchers.IO) { db.vitals("resp", from, to) }.map { it.v1 }.filter { it in 6..40 }
+        // HRV & SpO₂: Fitbit (Health Connect + Google Health) diutamakan, lalu cincin/gelang
+        var fHrv = emptyList<Int>(); var fSpo = emptyList<Int>()
+        safe { fHrv = WatchData.vitalsFitbit(ctx, "hrv", ms(d, 0), wTo).map { it.v1 } }
+        safe { fSpo = WatchData.vitalsFitbit(ctx, "spo2", ms(d, 0), wTo).map { it.v1 } }
+        val hrv = fHrv.ifEmpty { withContext(Dispatchers.IO) { db.vitals("hrv", from, to) }.map { it.v1 } }.filter { it in 5..250 }
+        var resp = withContext(Dispatchers.IO) { db.vitals("resp", from, to) }.map { it.v1 }.filter { it in 6..40 }
+        if (resp.isEmpty()) safe { WatchData.extra(ctx, d)?.resp?.let { r -> resp = listOf(r.roundToInt()) } }
         // detak dengan prioritas: Fitbit/jam → gelang → cincin
         var wHr = emptyList<Int>()
         safe { wHr = WatchData.heart(ctx, from, to).map { it.hr } }
@@ -111,8 +116,7 @@ object Coach {
         hr = hr.filter { it in 30..150 }.sorted()
         // detak istirahat = rata-rata 10% terendah selama tidur
         val rhr = if (hr.size >= 3) hr.take(max(3, hr.size / 10)).average() else null
-        var spo = withContext(Dispatchers.IO) { db.vitals("spo2", from, to) }.map { it.v1 }
-        safe { spo = spo + WatchData.spo2(ctx, from, to).map { it.v1 } }
+        val spo = fSpo.ifEmpty { withContext(Dispatchers.IO) { db.vitals("spo2", from, to) }.map { it.v1 } }
         return Night(d, asleep(segs),
             segs.filter { it.stage == 1 }.sumOf { it.durSec } / 60, segs.filter { it.stage == 3 }.sumOf { it.durSec } / 60,
             awake.sumOf { it.durSec } / 60 + gapMin.toInt(), awake.size + gaps, bed, wake,
@@ -330,7 +334,8 @@ object Coach {
         val nt = c.night; val b = c.base
         appendLine("Semalam: tidur ${nt.sleepMin} mnt (kebutuhan ${c.sleepNeed}), nyenyak ${nt.deepMin}, REM ${nt.remMin}, terjaga ${nt.awakeMin} mnt, terbangun ${nt.wakeups}×, " +
             "HRV ${nt.hrv?.roundToInt() ?: "-"} (normal ${b.hrv?.roundToInt() ?: "-"}), detak istirahat ${nt.rhr?.roundToInt() ?: "-"} (normal ${b.rhr?.roundToInt() ?: "-"}), " +
-            "napas ${nt.resp?.let { f1(it) } ?: "-"} (normal ${b.resp?.let { f1(it) } ?: "-"}), SpO2 min ${nt.spo2Min ?: "-"}. Sumber tidur: ${if (nt.fromWatch) WatchData.sleepSrc(c.date) else "cincin"}.")
+            "napas ${nt.resp?.let { f1(it) } ?: "-"} (normal ${b.resp?.let { f1(it) } ?: "-"}), SpO2 min ${nt.spo2Min ?: "-"}. Sumber tidur: ${if (nt.fromWatch) WatchData.sleepSrc(c.date) else "cincin"}. " +
+            "HRV/SpO2/detak diutamakan dari Fitbit, lalu gelang, lalu cincin — tanda '-' berarti tidak ada data dari perangkat mana pun.")
         appendLine("Skor: pemulihan ${c.recovery ?: "-"}%, tidur ${c.sleepScore ?: "-"}%, beban hari ini ${f1(c.strain)} (saran ${c.strainLo.roundToInt()}–${c.strainHi.roundToInt()}), beban kemarin ${f1(c.yStrain)}." +
             if (b.learning) " (Baseline masih sedikit datanya.)" else "")
         appendLine("Hari ini sejauh ini: ${c.steps.roundToInt()} langkah, kalori aktif ${c.kcal.roundToInt()} kkal, olahraga ${c.exMin.roundToInt()} mnt.")
