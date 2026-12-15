@@ -378,8 +378,11 @@ class MainActivity : AppCompatActivity() {
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.d("Data jam error: ${e.message}"); null }
             watch?.heart?.lastOrNull()?.tsMs?.let { if (it > fitbitLast) { fitbitLast = it; updateStatus() } }
+            if (GHealth.enabled(this@MainActivity)) try { GHealth.refreshSkinTemp(this@MainActivity) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             WatchData.extraFor(d).let { e ->
                 val parts = ArrayList<String>()
+                GHealth.skinTempCached(this@MainActivity)[d]?.let { parts += "🌡 kulit ${GHealth.fmtSkin(it)}" }
                 e?.restingHr?.let { parts += "detak istirahat $it" }
                 e?.resp?.let { parts += "napas %.0f/mnt".format(it) }
                 e?.vo2?.let { parts += "VO₂max %.0f".format(it) }

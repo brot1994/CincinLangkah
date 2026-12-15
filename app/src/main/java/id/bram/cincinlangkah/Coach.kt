@@ -186,6 +186,7 @@ object Coach {
         val nt = night(ctx, d)
         val base = baseline(ctx, d)
         val plan = Program.today(ctx, d)
+        safe { GHealth.refreshSkinTemp(ctx) }
 
         suspend fun v(m: Metric, dd: LocalDate) = try { Daily.value(ctx, m, dd).v } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         if (d == LocalDate.now()) Daily.clearToday()
@@ -255,6 +256,7 @@ object Coach {
             mo += "⚕ " + (nt.spo2Min?.takeIf { it < 90 }?.let { "SpO₂ malam sempat $it%. " } ?: "") +
                 "Kalau sering ngorok, terbangun tersedak, atau mengantuk berat siang hari, cek kemungkinan sleep apnea ke dokter — sering terjadi pada berat badan tinggi dan membaik saat berat turun."
         if (base.bedSd != null && base.bedSd > 60) mo += "⏰ Jam tidurmu berubah-ubah (selisih ±${base.bedSd.roundToInt()} menit). Jam tidur yang konsisten bikin tidur lebih berkualitas."
+        GHealth.skinWarning(ctx, d)?.let { mo += it }
         if (respUp && nt.rhr != null && base.rhr != null && nt.rhr - base.rhr >= 4)
             mo += "🤒 Laju napas & detak istirahat naik dari biasanya — kadang tanda kelelahan atau mau sakit. Banyak minum, kurangi beban hari ini."
 
@@ -336,6 +338,10 @@ object Coach {
             "HRV ${nt.hrv?.roundToInt() ?: "-"} (normal ${b.hrv?.roundToInt() ?: "-"}), detak istirahat ${nt.rhr?.roundToInt() ?: "-"} (normal ${b.rhr?.roundToInt() ?: "-"}), " +
             "napas ${nt.resp?.let { f1(it) } ?: "-"} (normal ${b.resp?.let { f1(it) } ?: "-"}), SpO2 min ${nt.spo2Min ?: "-"}. Sumber tidur: ${if (nt.fromWatch) WatchData.sleepSrc(c.date) else "cincin"}. " +
             "HRV/SpO2/detak diutamakan dari Fitbit, lalu gelang, lalu cincin — tanda '-' berarti tidak ada data dari perangkat mana pun.")
+        GHealth.skinTempCached(ctx).filterKeys { it > c.date.minusDays(8) && it <= c.date }.toSortedMap().takeIf { it.isNotEmpty() }?.let { m ->
+            appendLine("Suhu kulit saat tidur (selisih dari baseline pribadi, Fitbit): " + m.entries.joinToString { "${it.key.dayOfMonth}/${it.key.monthValue}=${GHealth.fmtSkin(it.value)}" } +
+                ". Naik ≥0,5 °C beberapa malam bisa tanda mau sakit/kelelahan/kamar panas.")
+        }
         appendLine("Skor: pemulihan ${c.recovery ?: "-"}%, tidur ${c.sleepScore ?: "-"}%, beban hari ini ${f1(c.strain)} (saran ${c.strainLo.roundToInt()}–${c.strainHi.roundToInt()}), beban kemarin ${f1(c.yStrain)}." +
             if (b.learning) " (Baseline masih sedikit datanya.)" else "")
         appendLine("Hari ini sejauh ini: ${c.steps.roundToInt()} langkah, kalori aktif ${c.kcal.roundToInt()} kkal, olahraga ${c.exMin.roundToInt()} mnt.")

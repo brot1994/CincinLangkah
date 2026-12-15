@@ -175,6 +175,79 @@ object GHealth {
         return out
     }
 
+    // ---------------- suhu kulit (variasi dari baseline, per malam) ----------------
+    private fun stP(ctx: Context) = ctx.getSharedPreferences("skin_temp", Context.MODE_PRIVATE)
+
+    /** tanggal dari objek JSON {"year":..,"month":..,"day":..} atau string "YYYY-MM-DD" */
+    private fun findDate(o: Any?): java.time.LocalDate? {
+        when (o) {
+            is JSONObject -> {
+                if (o.has("year") && o.has("month") && o.has("day")) return try {
+                    java.time.LocalDate.of(o.getInt("year"), o.getInt("month"), o.getInt("day")) } catch (_: Exception) { null }
+                o.optString("date").takeIf { it.length == 10 }?.let { s -> try { return java.time.LocalDate.parse(s) } catch (_: Exception) {} }
+                for (k in o.keys()) findDate(o.opt(k))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** suhu kulit tersimpan (°C selisih dari baseline), tanpa jaringan */
+    fun skinTempCached(ctx: Context): Map<java.time.LocalDate, Double> =
+        stP(ctx).all.mapNotNull { (k, v) -> try { java.time.LocalDate.parse(k) to (v as Float).toDouble() } catch (_: Exception) { null } }.toMap()
+
+    /** ambil variasi suhu kulit 30 hari terakhir dari Google Health (paling sering tiap 30 menit) */
+    suspend fun refreshSkinTemp(ctx: Context, force: Boolean = false): Map<java.time.LocalDate, Double> {
+        if (!enabled(ctx) || needLogin(ctx)) return skinTempCached(ctx)
+        val now = System.currentTimeMillis()
+        val p = p(ctx)
+        if (!force && now - p.getLong("st_checked", 0) < 30 * 60_000L) return skinTempCached(ctx)
+        p.edit().putLong("st_checked", now).apply()
+        val tok = token(ctx) ?: return skinTempCached(ctx)
+        withContext(Dispatchers.IO) {
+            try {
+                val type = "daily-sleep-temperature-derivations"
+                val f = "daily_sleep_temperature_derivations.date"
+                val since = java.time.LocalDate.now().minusDays(30)
+                val filter = "$f >= \"$since\""
+                val url = "$BASE/users/me/dataTypes/$type/dataPoints?filter=" + java.net.URLEncoder.encode(filter, "UTF-8").replace("+", "%20")
+                val (code, body) = get(url, tok)
+                if (code !in 200..299) { AppLog.d("🔗 Google Health suhu kulit: HTTP $code ${body.replace(Regex("\\s+"), " ").take(300)}"); return@withContext }
+                val arr = JSONObject(body).optJSONArray("dataPoints")
+                if (arr != null && arr.length() > 0 && loggedRaw.add(type)) AppLog.d("🔗 Google Health suhu kulit contoh: ${arr.getJSONObject(0).toString().take(400)}")
+                val e = stP(ctx).edit(); var n = 0
+                for (i in 0 until (arr?.length() ?: 0)) {
+                    val o = arr!!.getJSONObject(i)
+                    val d = findDate(o) ?: continue
+                    // selisih langsung (relative/deviation/variation/delta); kalau tidak ada: suhu malam − baseline
+                    val rel = findNum(o) { k -> listOf("relative", "deviation", "variation", "delta", "difference").any { k.contains(it, true) } }
+                    val v = rel ?: run {
+                        val base = findNum(o) { it.contains("baseline", true) }
+                        val night = findNum(o) { k -> k.contains("nightly", true) || (k.contains("temperature", true) && !k.contains("baseline", true)) }
+                        if (base != null && night != null) night - base else null
+                    } ?: continue
+                    if (v in -5.0..5.0) { e.putFloat(d.toString(), v.toFloat()); n++ }
+                }
+                e.apply()
+                AppLog.d("🔗 Google Health suhu kulit: $n malam")
+            } catch (e: Exception) { AppLog.d("🔗 Google Health suhu kulit error: ${e.message}") }
+        }
+        return skinTempCached(ctx)
+    }
+
+    /** teks ringkas, mis. "+0,3 °C" */
+    fun fmtSkin(v: Double) = (if (v >= 0) "+" else "−") + "%.1f".format(java.util.Locale("id", "ID"), kotlin.math.abs(v)) + " °C"
+
+    /** peringatan bila suhu kulit naik ≥0,5 °C dua malam terakhir berturut-turut (tanda awal sakit/kelelahan) */
+    fun skinWarning(ctx: Context, today: java.time.LocalDate): String? {
+        val m = skinTempCached(ctx)
+        val a = m[today] ?: return null; val b = m[today.minusDays(1)]
+        return when {
+            a >= 1.0 -> "🌡 Suhu kulit semalam ${fmtSkin(a)} dari biasanya — cukup tinggi. Perhatikan tanda demam/flu, banyak minum, kurangi beban hari ini."
+            a >= 0.5 && b != null && b >= 0.5 -> "🌡 Suhu kulit naik 2 malam berturut-turut (${fmtSkin(b)}, ${fmtSkin(a)}) — bisa tanda mau sakit, kelelahan, atau kamar terlalu panas."
+            else -> null
+        }
+    }
+
     fun cached(ctx: Context): Device? {
         val b = p(ctx).getInt("gh_batt", -1); val s = p(ctx).getLong("gh_sync", 0)
         if (b < 0 && s == 0L) return null

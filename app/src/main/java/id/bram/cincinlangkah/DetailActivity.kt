@@ -452,6 +452,11 @@ class DetailActivity : AppCompatActivity() {
             arrayOf<Any?>("● Ringan", null, hm(light), null, null, pal.stage(2)),
             arrayOf<Any?>("● REM", null, hm(rem), null, null, pal.stage(3)),
             arrayOf<Any?>("● Terjaga", "$wakeups× terbangun", hm(awake), null, null, pal.stage(4)),
+            *(GHealth.skinTempCached(this@DetailActivity)[date]?.let { v ->
+                val week = GHealth.skinTempCached(this@DetailActivity).filterKeys { it > date.minusDays(7) && it <= date }.toSortedMap()
+                arrayOf(arrayOf<Any?>("🌡 Suhu kulit", "dari normalmu · 7 malam: " + week.values.joinToString(" ") { "%+.1f".format(it) },
+                    GHealth.fmtSkin(v), if (v >= 1.0) "Tinggi" else if (v <= -1.0) "Rendah" else "Normal", sc(kotlin.math.abs(v) < 1.0)))
+            } ?: emptyArray()),
             arrayOf<Any?>("❤ Detak saat tidur", if (hr.isEmpty()) null else "${hr.min()}–${hr.max()} bpm" + (restHr?.let { " · terendah ±$it" } ?: ""),
                 if (hr.isEmpty()) "–" else "${hr.average().roundToInt()} bpm", null, null),
         ))
