@@ -430,9 +430,14 @@ class DetailActivity : AppCompatActivity() {
         val cont = (40 + 3 * avgBlock - 4 * wakeups).roundToInt().coerceIn(0, 100)
         val pDeep = if (asleep > 0) deep * 100 / asleep else 0
         val pLight = if (asleep > 0) light * 100 / asleep else 0
-        val hr = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            Db.get(this@DetailActivity).let { db -> db.heart(bed, wake) + db.bandHr(bed, wake) }
-        }.map { it.hr }.filter { it in 30..150 }
+        // detak saat tidur: Fitbit → gelang → cincin
+        var fHr = emptyList<Ycbt.HeartRec>()
+        try { fHr = WatchData.heart(this, bed, wake) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+        val hr = (if (fHr.size >= 10) fHr else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Db.get(this@DetailActivity).let { db -> db.bandHr(bed, wake).ifEmpty { db.heart(bed, wake) } }
+        }).map { it.hr }.filter { it in 30..150 }
+        // detak istirahat saat tidur = rata-rata 10% terendah
+        val restHr = hr.sorted().let { s -> if (s.size >= 10) s.take(s.size / 10).average().roundToInt() else null }
         fun st(ok: Boolean, lo: Boolean) = if (ok) "Normal" else if (lo) "Rendah" else "Tinggi"
         fun sc(ok: Boolean) = if (ok) green else amber
         listBox.addView(TextView(this).apply {
@@ -447,7 +452,8 @@ class DetailActivity : AppCompatActivity() {
             arrayOf<Any?>("● Ringan", null, hm(light), null, null, pal.stage(2)),
             arrayOf<Any?>("● REM", null, hm(rem), null, null, pal.stage(3)),
             arrayOf<Any?>("● Terjaga", "$wakeups× terbangun", hm(awake), null, null, pal.stage(4)),
-            arrayOf<Any?>("❤ Detak saat tidur", if (hr.isEmpty()) null else "${hr.min()}–${hr.max()} bpm", if (hr.isEmpty()) "–" else "${hr.average().roundToInt()} bpm", null, null),
+            arrayOf<Any?>("❤ Detak saat tidur", if (hr.isEmpty()) null else "${hr.min()}–${hr.max()} bpm" + (restHr?.let { " · terendah ±$it" } ?: ""),
+                if (hr.isEmpty()) "–" else "${hr.average().roundToInt()} bpm", null, null),
         ))
         listBox.addView(TextView(this).apply {
             text = "Kontinuitas = panjang rata-rata blok tidur nyenyak dikurangi jumlah terbangun (hitungan aplikasi ini, bukan angka QWatch)."
