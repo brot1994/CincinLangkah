@@ -336,7 +336,25 @@ object WatchData {
             val bmrDay = Program.bmr(w, cfg.heightCm, Program.age(cfg.birth, date), cfg.male)
             val coverEnd = minOf(l.maxOf { it.endTime.toEpochMilli() }, to.toEpochMilli(), System.currentTimeMillis())
             val coveredMin = (coverEnd - from.toEpochMilli()) / 60_000.0
-            (l.sumOf { it.energy.inKilocalories } - bmrDay * coveredMin / 1440.0).takeIf { it > 0 }
+            // BMR per jam versi Fitbit sendiri: rata-rata 3 jam dengan kalori total terendah (biasanya saat tidur).
+            // Lebih cocok dengan angka Fitbit daripada rumus Mifflin.
+            val f0 = from.toEpochMilli()
+            val hourly = DoubleArray(24)
+            for (r in l) {
+                val a = r.startTime.toEpochMilli(); val b = r.endTime.toEpochMilli(); val kc = r.energy.inKilocalories
+                if (b <= a) { val h = ((a - f0) / 3_600_000L).toInt(); if (h in 0..23) hourly[h] += kc; continue }
+                var t = a
+                while (t < b) {
+                    val h = ((t - f0) / 3_600_000L).toInt(); val hEnd = f0 + (h + 1) * 3_600_000L
+                    val e = minOf(b, hEnd)
+                    if (h in 0..23) hourly[h] += kc * (e - t) / (b - a).toDouble()
+                    t = e
+                }
+            }
+            val fullHours = ((coverEnd - f0) / 3_600_000L).toInt().coerceIn(0, 24)
+            val low = (0 until fullHours).map { hourly[it] }.filter { it > 20 }.sorted().take(3)
+            val bmrHour = if (low.size >= 3) low.average().coerceIn(bmrDay / 24 * 0.7, bmrDay / 24 * 1.1) else bmrDay / 24
+            (l.sumOf { it.energy.inKilocalories } - bmrHour * coveredMin / 60.0).takeIf { it > 0 }
         }
         val activeBest = listOfNotNull(actSum, fromTotal).maxOrNull()
         val e = Extra(
