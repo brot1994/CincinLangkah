@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "data.db", null, 6) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "data.db", null, 7) {
 
     companion object {
         @Volatile private var inst: Db? = null
@@ -36,6 +36,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "data.db", nu
     private fun createV5(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS weight(ts INTEGER PRIMARY KEY, kg REAL, src TEXT)")
         createV6(db)
+        createV7(db)
     }
 
     // ---------- gelang (QC Wireless) ----------
@@ -43,6 +44,25 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "data.db", nu
         db.execSQL("CREATE TABLE IF NOT EXISTS band_steps(ts INTEGER PRIMARY KEY, steps INTEGER, kcal INTEGER, dist INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS band_hr(ts INTEGER PRIMARY KEY, hr INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS band_sleep(start INTEGER PRIMARY KEY, dur INTEGER, stage INTEGER)")
+    }
+
+    private fun createV7(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS food(ts INTEGER PRIMARY KEY, name TEXT, kcal INTEGER, prot REAL, carb REAL, fat REAL, items TEXT)")
+    }
+
+    class Food(val ts: Long, val name: String, val kcal: Int, val prot: Double, val carb: Double, val fat: Double, val items: String)
+
+    fun putFood(f: Food) {
+        val cv = ContentValues().apply { put("ts", f.ts); put("name", f.name); put("kcal", f.kcal); put("prot", f.prot); put("carb", f.carb); put("fat", f.fat); put("items", f.items) }
+        writableDatabase.insertWithOnConflict("food", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    fun deleteFood(ts: Long) { writableDatabase.delete("food", "ts=?", arrayOf(ts.toString())) }
+    fun foods(from: Long, to: Long): List<Food> {
+        val out = ArrayList<Food>()
+        readableDatabase.rawQuery("SELECT ts,name,kcal,prot,carb,fat,items FROM food WHERE ts>=? AND ts<? ORDER BY ts", arrayOf(from.toString(), to.toString())).use { c ->
+            while (c.moveToNext()) out += Food(c.getLong(0), c.getString(1) ?: "", c.getInt(2), c.getDouble(3), c.getDouble(4), c.getDouble(5), c.getString(6) ?: "")
+        }
+        return out
     }
 
     fun putBandSteps(ts: Long, steps: Int, kcal: Int, dist: Int) {
@@ -185,6 +205,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "data.db", nu
         if (oldVersion < 4) createV4(db)
         if (oldVersion < 5) createV5(db)
         if (oldVersion < 6) createV6(db)
+        if (oldVersion < 7) createV7(db)
     }
 
     fun putHeart(list: List<Ycbt.HeartRec>): Int {

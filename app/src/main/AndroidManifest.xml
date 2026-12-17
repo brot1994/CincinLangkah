@@ -57,6 +57,11 @@
 
         <activity android:name=".DetailActivity" android:exported="false" />
         <activity android:name=".ExerciseActivity" android:exported="false" />
+        <activity android:name=".FoodActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
         <activity android:name=".ProgramActivity" android:exported="false" />
         <activity android:name=".ProbeActivity" android:exported="false" />
         <activity android:name=".CoachActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

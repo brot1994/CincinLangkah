@@ -103,6 +103,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tResp: Tile
     private lateinit var table: LinearLayout
     private lateinit var progTitle: TextView
+    private var foodTitle: TextView? = null
+    private var foodSub: TextView? = null
     private lateinit var progSub: TextView
     private lateinit var coachTitle: TextView
     private lateinit var coachSub: TextView
@@ -417,6 +419,7 @@ class MainActivity : AppCompatActivity() {
         val goal = plan?.steps ?: prefs.getInt("goal", 10_000)
         val goalKcal = plan?.activeKcal ?: prefs.getInt("goal_kcal", 300)
         renderProgram(plan)
+        renderFood(day)
         cardioJob?.cancel()
         cardioJob = lifecycleScope.launch {
             val w = try { CardioLoad.week(this@MainActivity, day.date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
@@ -589,6 +592,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderFood(day: Report.Day) {
+        val l = Food.eaten(this, day.date)
+        if (l.isEmpty()) { foodTitle?.text = "🍽 Makan"; foodSub?.text = "Belum ada catatan · ketuk 📷 untuk foto makanan"; return }
+        val inK = l.sumOf { it.kcal }.toDouble()
+        val out = Food.burned(this, day.date, day.kcal)
+        val diff = inK - out
+        foodTitle?.text = "🍽 Masuk ${fmtN(inK)} · keluar ${fmtN(out)} kkal"
+        foodSub?.text = (if (diff <= 0) "defisit ${fmtN(-diff)}" else "surplus ${fmtN(diff)}") +
+            " · protein ${l.sumOf { it.prot }.roundToInt()} g · ${l.size}× makan"
+    }
+
     private fun renderProgram(p: Program.Plan?) {
         val c = Program.cfg(this)
         if (p == null) {
@@ -727,6 +741,24 @@ class MainActivity : AppCompatActivity() {
         progSub = TextView(this).apply { textSize = 11.5f; setTextColor(pal.muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         pc.addView(progTitle); pc.addView(progSub)
         root.addView(pc, rowLp())
+
+        // ===== MAKAN (baris tipis): foto makanan → kalori masuk =====
+        val fc = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(14), px(9), px(10), px(9))
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(tinted(Color.parseColor("#E67E22"))) }
+            setOnClickListener { FoodActivity.open(this@MainActivity, date) }
+        }
+        val fcText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        foodTitle = TextView(this).apply { text = "🍽 Makan"; textSize = 13.5f; setTextColor(pal.fg); typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
+        foodSub = TextView(this).apply { text = "Foto makanan untuk hitung kalori masuk"; textSize = 11.5f; setTextColor(pal.muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        fcText.addView(foodTitle); fcText.addView(foodSub)
+        fc.addView(fcText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        fc.addView(TextView(this).apply {
+            text = "📷"; textSize = 22f; setPadding(px(12), px(2), px(6), px(2))
+            setOnClickListener { FoodActivity.open(this@MainActivity, date, camera = true) }
+        })
+        root.addView(fc, rowLp())
 
         // ===== PELATIH (baris tipis) =====
         val cc = LinearLayout(this).apply {

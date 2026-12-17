@@ -105,6 +105,60 @@ Aturan:
             throw last ?: RuntimeException("gagal")
         }
 
+    private const val FOOD_SYS = """Kamu ahli gizi Indonesia. Tugasmu memperkirakan kandungan gizi makanan/minuman dari foto dan/atau keterangan.
+Kenali makanan Indonesia (nasi, lauk, sambal, gorengan, kuah santan, es teh manis, kopi susu, dll.).
+Perkirakan porsi dari ukuran piring/sendok di foto. Ingat minyak goreng, santan dan gula yang tidak terlihat.
+Jawab HANYA JSON dengan bentuk:
+{"items":[{"nama":"Nasi putih","porsi":"1 piring ±150 g","kkal":195,"protein":4,"karbo":43,"lemak":0.5}],"catatan":"satu kalimat singkat"}
+Angka = perkiraan terbaik (bukan rentang). Kalau foto bukan makanan, kembalikan items kosong dan jelaskan di catatan."""
+
+    /** Perkirakan gizi makanan dari foto (JPEG) dan/atau keterangan teks. Hasil: teks JSON. */
+    suspend fun food(ctx: Context, jpeg: ByteArray?, note: String): String = withContext(Dispatchers.IO) {
+        val prov = provider(ctx); val k = key(ctx)
+        require(prov != OFF && k.isNotBlank()) { "AI belum diatur (Pengaturan → AI)" }
+        val ask = "Perkirakan gizi makanan ini." + (if (note.isNotBlank()) " Keterangan dari pengguna: $note" else "")
+        val b64 = jpeg?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+        readTimeoutMs = 60_000
+        if (prov == GEMINI) {
+            val models = (listOf(model(ctx)) + FALLBACK_GEMINI).distinct()
+            var last: Exception? = null
+            for (m in models) {
+                try {
+                    val parts = JSONArray()
+                    if (b64 != null) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
+                    parts.put(JSONObject().put("text", ask))
+                    val body = JSONObject()
+                        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", FOOD_SYS))))
+                        .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                        .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 2048).put("responseMimeType", "application/json"))
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(m, "UTF-8")}:generateContent"
+                    val r = JSONObject(post(url, mapOf("x-goog-api-key" to k), body.toString()))
+                    val ps = r.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        ?: throw RuntimeException("Respons kosong")
+                    val t = (0 until ps.length()).map { ps.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }.trim()
+                    if (t.isEmpty()) throw RuntimeException("Respons kosong")
+                    lastModel = m
+                    AppLog.d("🍽 $m menilai makanan")
+                    return@withContext t
+                } catch (e: Exception) {
+                    last = e; AppLog.d("🍽 AI makanan gagal ($m): ${e.message}")
+                    val msg = e.message ?: ""
+                    if (!(msg.contains("HTTP 5") || msg.contains("HTTP 429") || msg.contains("HTTP 404") || msg.contains("kosong") || e is java.net.SocketTimeoutException)) break
+                }
+            }
+            throw last ?: RuntimeException("gagal")
+        } else {
+            val content = JSONArray()
+            if (b64 != null) content.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64)))
+            content.put(JSONObject().put("type", "text").put("text", ask))
+            val body = JSONObject().put("model", model(ctx)).put("max_tokens", 1500).put("system", FOOD_SYS)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            val r = JSONObject(post("https://api.anthropic.com/v1/messages", mapOf("x-api-key" to k, "anthropic-version" to "2023-06-01"), body.toString()))
+            val c = r.getJSONArray("content")
+            (0 until c.length()).map { c.getJSONObject(it) }.filter { it.optString("type") == "text" }.joinToString("") { it.getString("text") }.trim()
+        }
+    }
+
     private fun post(url: String, headers: Map<String, String>, body: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true

@@ -359,6 +359,7 @@ object Coach {
         }
         appendLine("Skor: pemulihan ${c.recovery ?: "-"}% (dari HRV, detak istirahat Fitbit, dan tidur 7 malam — mirip Daily readiness Fitbit), tidur ${c.sleepScore ?: "-"}%, beban hari ini ${f1(c.strain)} (saran ${c.strainLo.roundToInt()}–${c.strainHi.roundToInt()}), beban kemarin ${f1(c.yStrain)}." +
             if (b.learning) " (Baseline masih sedikit datanya.)" else "")
+        Food.summary(ctx, c.date)?.let { appendLine(it + " Kalori keluar sejauh ini ±${Food.burned(ctx, c.date, c.kcal).roundToInt()} kkal.") }
         appendLine("Hari ini sejauh ini: ${c.steps.roundToInt()} langkah, kalori aktif ${c.kcal.roundToInt()} kkal, olahraga ${c.exMin.roundToInt()} mnt.")
         appendLine("14 hari terakhir (tanggal | tidur mnt | HRV | RHR | langkah | kkal aktif | olahraga mnt):")
         for (h in c.history) appendLine("${h.date} | ${h.sleepMin} | ${h.hrv?.roundToInt() ?: "-"} | ${h.rhr?.roundToInt() ?: "-"} | ${h.steps?.roundToInt() ?: "-"} | ${h.kcal?.roundToInt() ?: "-"} | ${h.exMin?.roundToInt() ?: "-"}")
