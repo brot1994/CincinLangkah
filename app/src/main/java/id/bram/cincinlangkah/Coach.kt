@@ -67,9 +67,9 @@ object Coach {
         val today = LocalDate.now()
         // simpan hanya malam yang sudah ≥2 hari lewat (data cincin/jam bisa telat masuk)
         val final = d.isBefore(today.minusDays(1))
-        if (final) prefs(ctx).getString("n2_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
+        if (final) prefs(ctx).getString("n3_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
         val n = compute(ctx, d)
-        if (final) prefs(ctx).edit().putString("n2_$d", n.json()).apply()
+        if (final) prefs(ctx).edit().putString("n3_$d", n.json()).apply()
         return n
     }
 
@@ -115,7 +115,9 @@ object Coach {
             .ifEmpty { wHr + bHr })
         hr = hr.filter { it in 30..150 }.sorted()
         // detak istirahat = rata-rata 10% terendah selama tidur
-        val rhr = if (hr.size >= 3) hr.take(max(3, hr.size / 10)).average() else null
+        var rhr = if (hr.size >= 3) hr.take(max(3, hr.size / 10)).average() else null
+        // pakai angka resmi Fitbit bila ada (sama dengan yang dipakai Fitbit untuk readiness)
+        safe { WatchData.extra(ctx, d)?.restingHr?.let { rhr = it.toDouble() } }
         val spo = fSpo.ifEmpty { withContext(Dispatchers.IO) { db.vitals("spo2", from, to) }.map { it.v1 } }
         return Night(d, asleep(segs),
             segs.filter { it.stage == 1 }.sumOf { it.durSec } / 60, segs.filter { it.stage == 3 }.sumOf { it.durSec } / 60,
@@ -217,8 +219,16 @@ object Coach {
             parts += (50 + (nt.hrv / base.hrv - 1) * 250).coerceIn(0.0, 100.0) to 0.45
         if (nt.rhr != null && base.rhr != null && base.nRhr >= 3)
             parts += (50 - (nt.rhr - base.rhr) * 8).coerceIn(0.0, 100.0) to 0.25
-        if (sleepScore != null) parts += sleepScore.toDouble() to 0.30
-        var recovery = if (parts.size >= 2 || (parts.size == 1 && sleepScore != null))
+        // tidur seminggu (seperti Fitbit): lama tidur 7 malam terhadap kebutuhan + konsistensi jam tidur
+        val week7 = listOf(nt) + (1..6).map { night(ctx, d.minusDays(it.toLong())) }
+        val slept = week7.filter { it.sleepMin >= 120 }
+        val weekSleep = if (slept.size < 3) sleepScore?.toDouble() else {
+            val dur = slept.map { min(1.0, it.sleepMin / 450.0) }.average() * 100
+            val cons = base.bedSd?.let { (100 * (1 - (it - 30) / 90.0)).coerceIn(0.0, 100.0) } ?: 70.0
+            dur * 0.75 + cons * 0.25
+        }
+        if (weekSleep != null) parts += weekSleep to 0.30
+        var recovery = if (parts.size >= 2 || (parts.size == 1 && weekSleep != null))
             (parts.sumOf { it.first * it.second } / parts.sumOf { it.second }) else null
         val respUp = nt.resp != null && base.resp != null && nt.resp - base.resp >= 2
         if (recovery != null && respUp) recovery -= 10
@@ -342,7 +352,7 @@ object Coach {
             appendLine("Suhu kulit saat tidur (selisih dari baseline pribadi, Fitbit): " + m.entries.joinToString { "${it.key.dayOfMonth}/${it.key.monthValue}=${GHealth.fmtSkin(it.value)}" } +
                 ". Naik ≥0,5 °C beberapa malam bisa tanda mau sakit/kelelahan/kamar panas.")
         }
-        appendLine("Skor: pemulihan ${c.recovery ?: "-"}%, tidur ${c.sleepScore ?: "-"}%, beban hari ini ${f1(c.strain)} (saran ${c.strainLo.roundToInt()}–${c.strainHi.roundToInt()}), beban kemarin ${f1(c.yStrain)}." +
+        appendLine("Skor: pemulihan ${c.recovery ?: "-"}% (dari HRV, detak istirahat Fitbit, dan tidur 7 malam — mirip Daily readiness Fitbit), tidur ${c.sleepScore ?: "-"}%, beban hari ini ${f1(c.strain)} (saran ${c.strainLo.roundToInt()}–${c.strainHi.roundToInt()}), beban kemarin ${f1(c.yStrain)}." +
             if (b.learning) " (Baseline masih sedikit datanya.)" else "")
         appendLine("Hari ini sejauh ini: ${c.steps.roundToInt()} langkah, kalori aktif ${c.kcal.roundToInt()} kkal, olahraga ${c.exMin.roundToInt()} mnt.")
         appendLine("14 hari terakhir (tanggal | tidur mnt | HRV | RHR | langkah | kkal aktif | olahraga mnt):")
