@@ -44,18 +44,19 @@ object Coach {
         val bed: Long?, val wake: Long?, val hrv: Double?, val rhr: Double?, val resp: Double?, val spo2Min: Int?,
         val fromWatch: Boolean,
         val hrvF: Boolean = false, val rhrF: Boolean = false,   // nilai dari Fitbit?
+        val respF: Boolean = false,
     ) {
         fun json() = JSONObject().apply {
             put("d", date.toString()); put("s", sleepMin); put("dp", deepMin); put("r", remMin); put("a", awakeMin)
             put("w", wakeups); put("b", bed ?: 0L); put("k", wake ?: 0L); put("hv", hrv ?: -1.0); put("rh", rhr ?: -1.0)
-            put("rs", resp ?: -1.0); put("o", spo2Min ?: -1); put("fw", fromWatch); put("hf", hrvF); put("rf", rhrF)
+            put("rs", resp ?: -1.0); put("o", spo2Min ?: -1); put("fw", fromWatch); put("hf", hrvF); put("rf", rhrF); put("pf", respF)
         }.toString()
         companion object {
             fun parse(s: String): Night = JSONObject(s).let { j ->
                 fun dn(k: String) = j.getDouble(k).takeIf { it >= 0 }
                 Night(LocalDate.parse(j.getString("d")), j.getInt("s"), j.getInt("dp"), j.getInt("r"), j.getInt("a"),
                     j.getInt("w"), j.getLong("b").takeIf { it > 0 }, j.getLong("k").takeIf { it > 0 },
-                    dn("hv"), dn("rh"), dn("rs"), j.getInt("o").takeIf { it >= 0 }, j.getBoolean("fw"), j.optBoolean("hf"), j.optBoolean("rf"))
+                    dn("hv"), dn("rh"), dn("rs"), j.getInt("o").takeIf { it >= 0 }, j.getBoolean("fw"), j.optBoolean("hf"), j.optBoolean("rf"), j.optBoolean("pf"))
             }
         }
     }
@@ -68,9 +69,9 @@ object Coach {
         val today = LocalDate.now()
         // simpan hanya malam yang sudah ≥2 hari lewat (data cincin/jam bisa telat masuk)
         val final = d.isBefore(today.minusDays(1))
-        if (final) prefs(ctx).getString("n4_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
+        if (final) prefs(ctx).getString("n5_$d", null)?.let { return try { Night.parse(it) } catch (_: Exception) { compute(ctx, d) } }
         val n = compute(ctx, d)
-        if (final) prefs(ctx).edit().putString("n4_$d", n.json()).apply()
+        if (final) prefs(ctx).edit().putString("n5_$d", n.json()).apply()
         return n
     }
 
@@ -107,7 +108,8 @@ object Coach {
         safe { fSpo = WatchData.vitalsFitbit(ctx, "spo2", ms(d, 0), wTo).map { it.v1 } }
         val hrv = fHrv.ifEmpty { withContext(Dispatchers.IO) { db.vitals("hrv", from, to) }.map { it.v1 } }.filter { it in 5..250 }
         var resp = withContext(Dispatchers.IO) { db.vitals("resp", from, to) }.map { it.v1 }.filter { it in 6..40 }
-        if (resp.isEmpty()) safe { WatchData.extra(ctx, d)?.resp?.let { r -> resp = listOf(r.roundToInt()) } }
+        var respF = false
+        if (resp.isEmpty()) safe { WatchData.extra(ctx, d)?.resp?.let { r -> resp = listOf(r.roundToInt()); respF = true } }
         // detak dengan prioritas: Fitbit/jam → gelang → cincin
         var wHr = emptyList<Int>()
         safe { wHr = WatchData.heart(ctx, from, to).map { it.hr } }
@@ -125,7 +127,7 @@ object Coach {
             segs.filter { it.stage == 1 }.sumOf { it.durSec } / 60, segs.filter { it.stage == 3 }.sumOf { it.durSec } / 60,
             awake.sumOf { it.durSec } / 60 + gapMin.toInt(), awake.size + gaps, bed, wake,
             hrv.takeIf { it.isNotEmpty() }?.average(), rhr, resp.takeIf { it.isNotEmpty() }?.average(),
-            spo.filter { it in 70..100 }.minOrNull(), useW, fHrv.isNotEmpty(), rhrF)
+            spo.filter { it in 70..100 }.minOrNull(), useW, fHrv.isNotEmpty(), rhrF, respF)
     }
 
     // ---------------- normal (baseline) ----------------
@@ -149,12 +151,12 @@ object Coach {
         return s.subList(k, s.size - k).average()
     }
 
-    suspend fun baseline(ctx: Context, d: LocalDate, days: Int = 28, hrvF: Boolean? = null, rhrF: Boolean? = null): Base {
+    suspend fun baseline(ctx: Context, d: LocalDate, days: Int = 28, hrvF: Boolean? = null, rhrF: Boolean? = null, respF: Boolean? = null): Base {
         val ns = (1..days).map { night(ctx, d.minusDays(it.toLong())) }
         // bandingkan dengan malam dari sumber yang sama — HRV/detak Fitbit vs cincin beda skala
         val hv = ns.filter { hrvF == null || it.hrvF == hrvF }.mapNotNull { it.hrv }
         val rh = ns.filter { rhrF == null || it.rhrF == rhrF }.mapNotNull { it.rhr }
-        val rs = ns.mapNotNull { it.resp }
+        val rs = ns.filter { respF == null || it.respF == respF }.mapNotNull { it.resp }
         val sl = ns.filter { it.sleepMin >= 120 }
         val beds = ns.take(7).mapNotNull { it.bed }.map { minuteOfNight(it) }
         val wakes = ns.take(7).mapNotNull { it.wake }.map { minuteOfNight(it) }
@@ -177,7 +179,7 @@ object Coach {
         val zoneEmoji get() = when (zone) { 2 -> "🟢"; 1 -> "🟡"; 0 -> "🔴"; else -> "⚪" }
     }
 
-    class Hist(val date: LocalDate, val sleepMin: Int, val hrv: Double?, val rhr: Double?, val steps: Double?, val kcal: Double?, val exMin: Double?)
+    class Hist(val date: LocalDate, val sleepMin: Int, val hrv: Double?, val rhr: Double?, val steps: Double?, val kcal: Double?, val exMin: Double?, val src: String = "-")
 
     fun strainOf(kcal: Double, exMin: Double) = 21 * (1 - exp(-(kcal + exMin * 3) / 700.0))
 
@@ -191,7 +193,7 @@ object Coach {
 
     suspend fun day(ctx: Context, d: LocalDate = LocalDate.now()): Day {
         val nt = night(ctx, d)
-        val base = baseline(ctx, d, hrvF = nt.hrvF, rhrF = nt.rhrF)
+        val base = baseline(ctx, d, hrvF = nt.hrvF, rhrF = nt.rhrF, respF = nt.respF)
         val plan = Program.today(ctx, d)
         safe { GHealth.refreshSkinTemp(ctx) }
 
@@ -307,7 +309,8 @@ object Coach {
         for (i in 13 downTo 0) {
             val dd = d.minusDays(i.toLong())
             val nn = night(ctx, dd)
-            hist += Hist(dd, nn.sleepMin, nn.hrv, nn.rhr, v(Metric.STEPS, dd), v(Metric.KCAL, dd), v(Metric.EXERCISE, dd))
+            hist += Hist(dd, nn.sleepMin, nn.hrv, nn.rhr, v(Metric.STEPS, dd), v(Metric.KCAL, dd), v(Metric.EXERCISE, dd),
+                if (nn.hrvF || nn.rhrF) "Fitbit" else if (nn.hrv != null || nn.rhr != null) "cincin/gelang" else "-")
         }
         val wk = ArrayList<String>()
         val cur = hist.takeLast(7); val prev = hist.take(7)
@@ -361,8 +364,10 @@ object Coach {
             if (b.learning) " (Baseline masih sedikit datanya.)" else "")
         Food.summary(ctx, c.date)?.let { appendLine(it + " Kalori keluar sejauh ini ±${Food.burned(ctx, c.date, c.kcal).roundToInt()} kkal.") }
         appendLine("Hari ini sejauh ini: ${c.steps.roundToInt()} langkah, kalori aktif ${c.kcal.roundToInt()} kkal, olahraga ${c.exMin.roundToInt()} mnt.")
-        appendLine("14 hari terakhir (tanggal | tidur mnt | HRV | RHR | langkah | kkal aktif | olahraga mnt):")
-        for (h in c.history) appendLine("${h.date} | ${h.sleepMin} | ${h.hrv?.roundToInt() ?: "-"} | ${h.rhr?.roundToInt() ?: "-"} | ${h.steps?.roundToInt() ?: "-"} | ${h.kcal?.roundToInt() ?: "-"} | ${h.exMin?.roundToInt() ?: "-"}")
+        appendLine("14 hari terakhir (tanggal | tidur mnt | HRV | RHR | sumber HRV/RHR | langkah | kkal aktif | olahraga mnt):")
+        for (h in c.history) appendLine("${h.date} | ${h.sleepMin} | ${h.hrv?.roundToInt() ?: "-"} | ${h.rhr?.roundToInt() ?: "-"} | ${h.src} | ${h.steps?.roundToInt() ?: "-"} | ${h.kcal?.roundToInt() ?: "-"} | ${h.exMin?.roundToInt() ?: "-"}")
+        appendLine("PENTING: HRV & detak istirahat dari Fitbit dan dari cincin/gelang dihitung dengan cara berbeda (Fitbit: RHR resmi sepanjang hari, HRV lebih rendah; cincin: detak terendah saat tidur). " +
+            "JANGAN bandingkan angka antar sumber berbeda atau menyimpulkan naik/turun dari pergantian sumber — bandingkan hanya dengan hari bersumber sama. Angka 'normal' di atas sudah dihitung per sumber.")
         val ws = Db.get(ctx).weights(ms(c.date.minusDays(60), 0), Long.MAX_VALUE)
         if (ws.isNotEmpty()) appendLine("Berat (60 hari): " + ws.takeLast(12).joinToString { "${Instant.ofEpochMilli(it.first).atZone(zone).toLocalDate()}=${f1(it.second)}" })
     }

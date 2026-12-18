@@ -176,7 +176,7 @@ object GHealth {
     }
 
     // ---------------- suhu kulit (variasi dari baseline, per malam) ----------------
-    private fun stP(ctx: Context) = ctx.getSharedPreferences("skin_temp", Context.MODE_PRIVATE)
+    private fun stP(ctx: Context) = ctx.getSharedPreferences("skin_temp2", Context.MODE_PRIVATE)
 
     /** tanggal dari objek JSON {"year":..,"month":..,"day":..} atau string "YYYY-MM-DD" */
     private fun findDate(o: Any?): java.time.LocalDate? {
@@ -200,8 +200,8 @@ object GHealth {
         if (!enabled(ctx) || needLogin(ctx)) return skinTempCached(ctx)
         val now = System.currentTimeMillis()
         val p = p(ctx)
-        if (!force && now - p.getLong("st_checked", 0) < 30 * 60_000L) return skinTempCached(ctx)
-        p.edit().putLong("st_checked", now).apply()
+        if (!force && now - p.getLong("st2_checked", 0) < 30 * 60_000L) return skinTempCached(ctx)
+        p.edit().putLong("st2_checked", now).apply()
         val tok = token(ctx) ?: return skinTempCached(ctx)
         withContext(Dispatchers.IO) {
             try {
@@ -213,18 +213,18 @@ object GHealth {
                 val (code, body) = get(url, tok)
                 if (code !in 200..299) { AppLog.d("🔗 Google Health suhu kulit: HTTP $code ${body.replace(Regex("\\s+"), " ").take(300)}"); return@withContext }
                 val arr = JSONObject(body).optJSONArray("dataPoints")
-                if (arr != null && arr.length() > 0 && loggedRaw.add(type)) AppLog.d("🔗 Google Health suhu kulit contoh: ${arr.getJSONObject(0).toString().take(400)}")
+                if (arr != null && arr.length() > 0 && loggedRaw.add(type)) AppLog.d("🔗 Google Health suhu kulit contoh: ${arr.getJSONObject(arr.length() - 1).toString().take(700)}")
                 val e = stP(ctx).edit(); var n = 0
                 for (i in 0 until (arr?.length() ?: 0)) {
                     val o = arr!!.getJSONObject(i)
                     val d = findDate(o) ?: continue
-                    // selisih langsung (relative/deviation/variation/delta); kalau tidak ada: suhu malam − baseline
-                    val rel = findNum(o) { k -> listOf("relative", "deviation", "variation", "delta", "difference").any { k.contains(it, true) } }
-                    val v = rel ?: run {
-                        val base = findNum(o) { it.contains("baseline", true) }
-                        val night = findNum(o) { k -> k.contains("nightly", true) || (k.contains("temperature", true) && !k.contains("baseline", true)) }
-                        if (base != null && night != null) night - base else null
-                    } ?: continue
+                    // utamakan suhu malam − baseline; kolom "relativeNightlyStddev…" adalah simpangan baku (bukan selisih) → abaikan
+                    val noStd = { k: String -> !k.contains("std", true) && !k.contains("dev30", true) }
+                    val base = findNum(o) { k -> k.contains("baseline", true) && noStd(k) }
+                    val night = findNum(o) { k -> k.contains("nightly", true) && !k.contains("baseline", true) && !k.contains("relative", true) && noStd(k) }
+                    val v = (if (base != null && night != null) night - base else null)
+                        ?: findNum(o) { k -> listOf("deviation", "variation", "delta", "difference").any { k.contains(it, true) } && noStd(k) }
+                        ?: continue
                     if (v in -5.0..5.0) { e.putFloat(d.toString(), v.toFloat()); n++ }
                 }
                 e.apply()
